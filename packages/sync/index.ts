@@ -13,8 +13,13 @@ export function remote(index: string, base: string): Source {
   return async (file, tag) => {
     const url = new URL(tag ? base.replace('{version}', version(tag) && tag) + file : index)
     check(url.protocol === 'https:' && !url.username && !url.password)
-    const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(15000) })
-    if (!res.ok || !res.body) throw new Error(`upstream ${res.status}`)
+    // Workers with older compatibility dates reject redirect: 'error'.
+    // Never follow Location. Treat the returned 3xx as an upstream error.
+    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15000) })
+    if (!res.ok || !res.body) {
+      await res.body?.cancel()
+      throw new Error(`upstream ${res.status}`)
+    }
     const limit = file.startsWith('sentences/') ? 4 * 1024 * 1024 : 65536
     const stream = res.body.getReader()
     const chunks: Bytes[] = []
@@ -65,16 +70,7 @@ export function rows(part: PartId, bytes: Bytes) {
   for (const row of list) check(row.type === part.key, 'category mismatch')
   return list
 }
-class IntegrityError extends Error {}
-async function download(src: Source, entry: FileEntry, v: string) {
-  const file = entry.path.slice(2)
-  const bytes = await src(file, v)
-  if (bytes.length === entry.size && (await hash(bytes)) === digest(entry)) return bytes
-  // A single stale CDN response must not poison a candidate.
-  const again = await src(file, v)
-  if ((await hash(again)) !== (await hash(bytes))) throw new Error('unstable source')
-  throw new IntegrityError('confirmed integrity mismatch')
-}
+const retryDelay = 60_000
 export async function step(s: IndexableStore, src: Source, split = false) {
   const base = await s.readHead(),
     h = base.head
@@ -92,11 +88,22 @@ export async function step(s: IndexableStore, src: Source, split = false) {
     })
     throw new Error(reason)
   }
-  const verified = (entry: FileEntry, v: string) =>
-    download(src, entry, v).catch((err) => {
-      if (err instanceof IntegrityError) return invalid(err.message)
-      throw err
+  const retry = h.retry?.digest === md ? h.retry : undefined
+  if (retry && Date.now() < retry.until) return 'deferred'
+  async function verified(entry: FileEntry, v: string): Promise<Bytes | 'deferred' | 'conflict'> {
+    const file = entry.path.slice(2)
+    const bytes = await src(file, v)
+    const observed = await hash(bytes)
+    if (bytes.length === entry.size && observed === digest(entry)) return bytes
+    // Only identical bad bytes in separate, spaced attempts confirm corruption.
+    if (retry?.file === file && retry.observed === observed)
+      return invalid('confirmed integrity mismatch')
+    const result = await s.commit(base, {
+      kind: 'defer',
+      retry: { digest: md, file, observed, until: Date.now() + retryDelay },
     })
+    return result === 'applied' ? 'deferred' : 'conflict'
+  }
   let info: ReturnType<typeof manifest>
   try {
     info = manifest(bytes)
@@ -122,6 +129,7 @@ export async function step(s: IndexableStore, src: Source, split = false) {
     }
     check((await hash(await src('version.json', v))) === md, 'tag not ready')
     const categories = await verified(m.categories, v)
+    if (typeof categories === 'string') return categories
     let order: string[]
     try {
       order = validated(categoryList, parse(categories)).map((item) => item.key)
@@ -141,6 +149,7 @@ export async function step(s: IndexableStore, src: Source, split = false) {
   let ref = await s.probePart(id)
   if (!ref) {
     const raw = pending.raw ? await s.readRaw(id) : await verified(m.sentences[i], v)
+    if (typeof raw === 'string') return raw
     if (split && !pending.raw) {
       await s.stageRaw(id, raw)
       return checkpoint({ ...pending, raw: true })

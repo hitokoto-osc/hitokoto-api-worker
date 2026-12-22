@@ -127,6 +127,75 @@ test('a malformed manifest retains a usable version for later quarantine pruning
   expect((await s.readHead()).head?.quarantined).toEqual([])
 })
 
+test('a stale category list is retried only after a durable delay and can recover', async () => {
+  const { db, s } = await setup()
+  let damaged = true
+  let reads = 0
+  const src: Source = async (file) => {
+    if (file === 'categories.json') {
+      reads++
+      if (damaged) return json(null)
+    }
+    return first(file)
+  }
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    await expect(sync(s, src)).rejects.toThrow('deferred')
+    expect(reads).toBe(1)
+    const h = (await s.readHead()).head
+    expect(h?.pending).toBeNull()
+    expect(h?.quarantined).toEqual([])
+    const fresh = store(db)
+    damaged = false
+    vi.setSystemTime(Date.now() + 59999)
+    expect(await step(fresh, src)).toBe('deferred')
+    expect(reads).toBe(1)
+    vi.setSystemTime(Date.now() + 1)
+    await sync(fresh, src)
+    expect(reads).toBe(2)
+    expect((await fresh.readHead()).head?.retry).toBeUndefined()
+    expect((await fresh.open())?.active?.total).toBe(46)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+test('only the same bad file bytes after a delay quarantine a pending candidate', async () => {
+  const { db, s } = await setup()
+  await sync(s, first)
+  let content = 1
+  const src: Source = async (f) => (f.startsWith('sentences/') ? json(content) : second(f))
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    await expect(sync(s, src)).rejects.toThrow('deferred')
+    const h = (await s.readHead()).head
+    expect(h?.pending?.version).toBe('1.0.1401')
+    content = 2
+    vi.setSystemTime(Date.now() + 60000)
+    expect(await step(store(db), src, true)).toBe('deferred')
+    expect(await step(s, src)).toBe('deferred')
+    expect((await s.readHead()).head?.quarantined).toEqual([])
+    vi.setSystemTime(Date.now() + 60000)
+    await expect(step(s, src)).rejects.toThrow('confirmed integrity mismatch')
+    expect(await step(s, src)).toBe('quarantined')
+    const last = (await s.readHead()).head
+    expect(last?.retry).toBeUndefined()
+    expect(last?.pending).toBeNull()
+    expect(last?.active?.version).toBe('1.0.1400')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+test('a new manifest can replace a deferred category list', async () => {
+  const { s } = await setup()
+  expect(await step(s, async (f) => (f === 'categories.json' ? json(null) : first(f)))).toBe(
+    'deferred',
+  )
+  await sync(s, second)
+  const h = (await s.readHead()).head
+  expect(h?.retry).toBeUndefined()
+  expect(h?.active?.version).toBe('1.0.1401')
+  expect(h?.quarantined).toEqual([])
+})
 test('an entirely empty bundle is quarantined only once without replacing active', async () => {
   const { s } = await setup()
   await sync(s, first)

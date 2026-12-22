@@ -7,9 +7,27 @@ import { expect, test, vi } from 'vitest'
 import { memory } from '../packages/core/memory.ts'
 import { store } from '../packages/core/store.ts'
 import { files } from '../packages/store-fs/index.ts'
-import { step, sync } from '../packages/sync/index.ts'
+import { step, sync, upstream } from '../packages/sync/index.ts'
 import { fixture } from './fixtures.ts'
 
+test.each([301, 302, 303, 307, 308])(
+  'upstream rejects HTTP %i without following Location',
+  async (status) => {
+    const response = new Response('redirect', {
+      status,
+      headers: { Location: 'https://example.org/other' },
+    })
+    const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response)
+    try {
+      await expect(upstream('version.json')).rejects.toThrow(`upstream ${status}`)
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(send.mock.calls[0][1]?.redirect).toBe('manual')
+      expect(response.bodyUsed).toBe(true)
+    } finally {
+      send.mockRestore()
+    }
+  },
+)
 test('SQLite releases the write lock and rolls back an uncommitted head on process death', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'hitokoto-kill-'))
   const f = await files(tmp)
@@ -57,7 +75,14 @@ test('a confirmed bad digest is isolated, transient failures can resume', async 
     s = store(db)
   await s.commit(await s.readHead(), { kind: 'init' })
   const src = fixture('bad/integrity-mismatch')
-  await expect(sync(s, src)).rejects.toThrow('integrity')
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    await expect(sync(s, src)).rejects.toThrow('deferred')
+    vi.setSystemTime(Date.now() + 60000)
+    await expect(sync(s, src)).rejects.toThrow('integrity')
+  } finally {
+    vi.useRealTimers()
+  }
   expect(await step(s, src)).toBe('quarantined')
   const base = await s.readHead()
   const digest = base.head?.quarantined[0].digest

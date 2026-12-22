@@ -1,4 +1,5 @@
 import type { D1Database, R2Bucket } from '@cloudflare/workers-types'
+import worker from '../apps/worker/index.ts'
 import { check, enc, hash, pick } from '../packages/core/layout.ts'
 import { type Backend, cache, reader, store } from '../packages/core/store.ts'
 import { createApp } from '../packages/http/index.ts'
@@ -10,6 +11,7 @@ type Env = { BUCKET: R2Bucket; DB?: D1Database; AUTH_HASH: string }
 const app = createApp(),
   warm = cache()
 export default {
+  scheduled: worker.scheduled,
   async fetch(req: Request, env: Env) {
     if (
       !env.AUTH_HASH ||

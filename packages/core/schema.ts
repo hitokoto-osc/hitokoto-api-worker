@@ -90,6 +90,7 @@ export const control = v.object({
   quarantined: v.array(issue),
   checked: integer,
   withdrawn: v.optional(digest),
+  retry: v.optional(v.object({ digest, file: v.string(), observed: digest, until: integer })),
 })
 
 export type PartId = v.InferOutput<typeof partId>

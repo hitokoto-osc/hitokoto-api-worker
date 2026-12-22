@@ -46,6 +46,7 @@ type Head = Control & { active: Snapshot | null }
 export type Base = { head: Head | null; token: string | null; encoded?: Bytes }
 type Change =
   | { kind: 'init' | 'resume' | 'observe' }
+  | { kind: 'defer'; retry: NonNullable<Control['retry']> }
   | { kind: 'checkpoint'; progress: Progress }
   | { kind: 'publish' | 'rollback'; target: string }
   | { kind: 'quarantine'; entry: Issue }
@@ -254,8 +255,13 @@ export function store(db: Backend, c = cache()): IndexableStore {
       case 'clear_quarantine':
         h.quarantined = h.quarantined.filter((q) => q.digest !== change.digest)
         break
+      case 'defer':
+        check(!h.paused)
+        h.retry = change.retry
+        break
       case 'quarantine': {
         const issue = change.entry
+        if (h.retry?.digest === issue.digest) delete h.retry
         const others = h.quarantined.filter((q) => q.digest !== issue.digest)
         if (others.length >= 16) h.paused = true
         else h.quarantined = [...others, issue]
@@ -280,6 +286,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
             'stale progress',
           )
         }
+        delete h.retry
         h.pending = p
         h.checked = now
         break
@@ -299,6 +306,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
         check(same(plan(s), plan(p)) && same(p.refs, s.parts.map(refOf)), 'candidate mismatch')
         h.previous = h.activeId
         next = s
+        delete h.retry
         h.activeId = s.id
         h.floor = s.version
         // Pre-upgrade entries have no known version. Never guess their floor.
@@ -317,6 +325,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
         }
         h.withdrawn = active.digest
         next = s
+        delete h.retry
         h.activeId = s.id
         h.previous = null
         h.pending = null

@@ -91,6 +91,7 @@ try {
   })
   for (const mode of ['R2', 'D1']) {
     const auth = randomUUID()
+    const fetched = []
     const mf = new Miniflare({
       workers: [
         {
@@ -104,7 +105,20 @@ try {
             env: {
               BUCKET: { type: 'r2', name: 'r2' },
               ...(mode === 'D1' ? { DB: { type: 'd1', name: 'db' } } : {}),
+              PREFIX: { type: 'text', value: 'v1/' },
+              SYNC_MODE: { type: 'text', value: 'worker' },
               AUTH_HASH: { type: 'text', value: createHash('sha256').update(auth).digest('hex') },
+            },
+          },
+          dev: {
+            outboundService: {
+              type: 'fetcher',
+              async handler(request) {
+                const file = new URL(request.url).pathname.split('/').at(-1)
+                assert(['version.json', 'categories.json'].includes(file))
+                fetched.push(file)
+                return new Response(await readFile(`${bundle}/${file}`))
+              },
             },
           },
         },
@@ -120,6 +134,12 @@ try {
         return data
       }
       await op('init')
+      // Exercise native fetch options in workerd before the fixture-driven steps.
+      const scheduled = await mf.getWorker('api')
+      const tick = await scheduled.scheduled({ cron: '*/5 * * * *' })
+      assert.equal(tick.outcome, 'ok')
+      assert.deepEqual(fetched, ['version.json', 'version.json', 'categories.json'])
+      assert.equal((await op('info')).n, 0)
       const manifest = JSON.parse(await readFile(`${bundle}/version.json`, 'utf8'))
       for (const file of [
         'version.json',
@@ -127,7 +147,9 @@ try {
         ...manifest.sentences.map((r) => r.path.slice(2)),
       ])
         await op(`raw?key=${file}`, await readFile(`${bundle}/${file}`))
-      for (let i = 0; i < 15; i++) assert.equal((await op('step')).result, 'applied')
+      // One step per category, then seal and publish.
+      for (let i = 0; i < manifest.sentences.length + 2; i++)
+        assert.equal((await op('step')).result, 'applied')
       assert.equal((await op('info')).version, '1.0.1401')
       await suite(`workerd ${mode}`, base, headers, 'cold')
     } finally {

@@ -61,6 +61,32 @@ test('conditional head creates, lost updates, immutability and Range', async () 
   await expect(db.create('object', changed, await hash(changed))).rejects.toThrow('immutable')
   expect(await db.read('object', { offset: 2, size: 2, first: 0, sha })).toEqual(body.slice(2, 4))
 })
+test.each(['60', '61', '2147483647', '9'.repeat(512)])(
+  'Retry-After %s stays within the timer cap',
+  async (retry) => {
+    const wait = vi.fn(async (_ms: number) => {})
+    const db = s3(
+      options,
+      async () => new Response(null, { status: 429, headers: { 'retry-after': retry } }),
+      wait,
+    )
+    await expect(db.head()).rejects.toThrow('R2 retry limit')
+    expect(wait.mock.calls).toEqual([[60000], [60000], [60000]])
+  },
+)
+test('malformed Retry-After uses the local exponential delay', async () => {
+  const wait = vi.fn(async (_ms: number) => {})
+  const db = s3(
+    options,
+    async () => new Response(null, { status: 503, headers: { 'retry-after': '1e8' } }),
+    wait,
+  )
+  await expect(db.head()).rejects.toThrow('R2 retry limit')
+  for (const [i, [ms]] of wait.mock.calls.entries()) {
+    expect(ms).toBeGreaterThanOrEqual(1100 * 2 ** i)
+    expect(ms).toBeLessThan(1100 * 2 ** i + 200)
+  }
+})
 test('a lost successful PUT cannot overwrite a newer head when retried', async () => {
   const { transport, wait } = fake()
   let attempt = 0
