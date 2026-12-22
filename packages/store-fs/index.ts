@@ -112,7 +112,7 @@ export async function files(directory: string) {
     async create(key, b, sha) {
       const dest = join(root, key),
         dir = dirname(dest),
-        tmp = dest + '.' + crypto.randomUUID()
+        tmp = `${dest}.${crypto.randomUUID()}`
       ensure(dir)
       try {
         const fd = openSync(tmp, 'wx')

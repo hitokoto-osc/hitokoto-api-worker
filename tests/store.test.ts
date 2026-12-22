@@ -58,14 +58,14 @@ test('corrupt active block falls back to previous with no false 400', async () =
   await sync(s, async (f) =>
     f === 'version.json' ? json(m) : f === 'sentences/k.json' ? data : src(f),
   )
-  const key =
-    path(
-      (await s.open())?.active?.parts.find((x) => x.key === 'k') as { key: string; source: string },
-    ) + '.bin'
+  const key = `${path(
+    (await s.open())?.active?.parts.find((x) => x.key === 'k') as { key: string; source: string },
+  )}.bin`
   objects.delete(key)
   const app = createApp()
-  const get = (q: string) => app.request('/?c=k&' + q, {}, { reader: reader(s) })
+  const get = (q: string) => app.request(`/?c=k&${q}`, {}, { reader: reader(s) })
   expect((await get('max_length=600')).status).toBe(200)
+  expect((await app.request('/ready', {}, { reader: reader(s) })).status).toBe(503)
   expect((await get('min_length=499&max_length=501')).status).toBe(503)
   expect((await get('')).status).toBe(400)
 })
@@ -78,7 +78,7 @@ test.each([
   'unsupported-protocol',
 ])('reject %s without publishing', async (name) => {
   const { s } = await init()
-  await expect(sync(s, fixture('bad/' + name))).rejects.toThrow()
+  await expect(sync(s, fixture(`bad/${name}`))).rejects.toThrow()
   expect((await s.open())?.active).toBe(null)
 })
 test('interrupted stage, duplicate writes, raw resume and index checksum', async () => {
@@ -90,7 +90,7 @@ test('interrupted stage, duplicate writes, raw resume and index checksum', async
   if (!id) throw Error()
   const raw = await s.readRaw(id),
     part = await build(id, rows(id, raw))
-  objects.set(path(id) + '.bin', part.body)
+  objects.set(`${path(id)}.bin`, part.body)
   expect(await s.probePart(id)).toBe(null)
   await Promise.all([s.stage(part), s.stage(part)])
   await sync(store(db), source)

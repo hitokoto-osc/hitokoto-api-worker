@@ -2,7 +2,7 @@ import type { R2Bucket } from '@cloudflare/workers-types'
 import { check, hex, unhex } from '../core/layout.ts'
 import type { Backend } from '../core/store.ts'
 export function r2(bucket: R2Bucket, prefix = 'v1/'): Backend {
-  const control = prefix + 'head'
+  const control = `${prefix}head`
   const db: Backend = {
     async head() {
       const o = await bucket.get(control)

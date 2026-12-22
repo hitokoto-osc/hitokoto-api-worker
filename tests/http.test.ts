@@ -40,13 +40,13 @@ test.each(Object.keys(snapshots))('Rust snapshot %s', async (p) => {
 })
 test('charset, falsy keys, callback, lengths and scalar GBK', async () => {
   for (const v of ['', '0', 'null', 'undefined', 'false']) {
-    expect((await request('/?c=' + v + '&callback=' + v)).headers.get('content-type')).toContain(
+    expect((await request(`/?c=${v}&callback=${v}`)).headers.get('content-type')).toContain(
       'application/json',
     )
   }
   for (const path of ['/', '/ping', '/status']) {
     for (const v of ['%2B0', '-0', '00', 'true', '1', 'gbk&charset=0'])
-      expect((await request(path + '?charset=' + v)).status).toBe(500)
+      expect((await request(`${path}?charset=${v}`)).status).toBe(500)
   }
   expect((await request('/ready?charset=true')).status).toBe(200)
   expect((await request('/?callback=evil()&charset=gbk')).status).toBe(400)

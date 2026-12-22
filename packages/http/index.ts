@@ -142,14 +142,14 @@ async function handle(req: Request, env: Bindings) {
   if (q.badCallback) return utf(400, error(400, 'Invalid callback'))
   function render(status: number, body: string, mime = 'application/json', obj = true) {
     if (q.cb) {
-      body = (';' + q.cb + '(' + (obj ? body : JSON.stringify(body)) + ');')
+      body = `;${q.cb}(${obj ? body : JSON.stringify(body)});`
         .replaceAll('\u2028', '\\u2028')
         .replaceAll('\u2029', '\\u2029')
       mime = 'text/javascript'
     }
     return new Response(q.gbk ? gbk(body) : body, {
       status,
-      headers: { 'Content-Type': mime + '; charset=' + (q.gbk ? 'gbk' : 'utf-8') },
+      headers: { 'Content-Type': `${mime}; charset=${q.gbk ? 'gbk' : 'utf-8'}` },
     })
   }
   if (path === '/ping') return render(200, JSON.stringify(ok))

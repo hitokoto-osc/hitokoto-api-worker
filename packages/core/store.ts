@@ -147,13 +147,14 @@ const required = (b: Bytes | null) => {
 }
 const keyFor = (id: string) => {
   check(/^[a-f0-9]{64}$/.test(id))
-  return 'indexes/' + id
+  return `indexes/${id}`
 }
 export function cache() {
   return {
     view: null as PublicView | null,
     time: 0,
     generation: -1n,
+    damaged: new Set<string>(),
     blocks: new Map<string, Bytes>(),
     previous: new Map<string, { value: Snapshot; time: number }>(),
   }
@@ -171,7 +172,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
     return snapshot(id, required(await db.read(keyFor(id))))
   }
   async function readPartIndex(ref: Ref) {
-    const b = required(await db.read(path(ref) + '.idx'))
+    const b = required(await db.read(`${path(ref)}.idx`))
     check((await hash(b)) === ref.index)
     const { meta, body } = await unpack('PART', b)
     check(same({ ...meta, index: ref.index }, refOf(ref)))
@@ -179,13 +180,13 @@ export function store(db: Backend, c = cache()): IndexableStore {
   }
   async function probePart(id: PartId) {
     const prefix = path(id),
-      idx = await db.read(prefix + '.idx')
+      idx = await db.read(`${prefix}.idx`)
     if (!idx) return null
     const { meta, body } = await unpack('PART', idx)
     const ref: Ref = { ...meta, index: await hash(idx) }
     check(path(ref) === prefix)
     decodeIndex(body, ref)
-    const stat = await db.stat(prefix + '.bin')
+    const stat = await db.stat(`${prefix}.bin`)
     check(stat && stat.sha === ref.sha && stat.size === ref.size, 'part mismatch')
     return ref
   }
@@ -194,8 +195,8 @@ export function store(db: Backend, c = cache()): IndexableStore {
     check(p && s.id === r.id, 'wrong snapshot')
     const i = locate(p, r.row),
       block = p.blocks[i]
-    const key = path(p) + '.bin',
-      tag = key + ':' + block.sha
+    const key = `${path(p)}.bin`,
+      tag = `${key}:${block.sha}`
     let bytes = c.blocks.get(tag)
     if (bytes) c.blocks.delete(tag)
     else {
@@ -278,7 +279,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
         data = required(await db.read(keyFor(change.target)))
         const s = await snapshot(change.target, data)
         for (const part of s.parts) {
-          const b = required(await db.read(path(part) + '.bin'))
+          const b = required(await db.read(`${path(part)}.bin`))
           check((await hash(b)) === part.sha, 'rollback target damaged')
         }
         h.withdrawn = active.digest
@@ -297,7 +298,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
     check(!active || data || (await hash(body)) === active.id)
     const bytes = await pack('HEAD', h, body)
     check(body.length <= 32768 && bytes.length - body.length - 48 <= 16384, 'head size')
-    if (!(await db.swap(base.token, bytes, h.generation + ':' + h.nonce))) return 'conflict'
+    if (!(await db.swap(base.token, bytes, `${h.generation}:${h.nonce}`))) return 'conflict'
     c.time = 0
     c.view = null
     c.generation = BigInt(h.generation)
@@ -306,12 +307,26 @@ export function store(db: Backend, c = cache()): IndexableStore {
   return {
     readHead,
     commit,
-    readRow,
+    async readRow(s, r) {
+      const part = s.parts.find((p) => p.key === r.key)
+      check(part && s.id === r.id, 'invalid row')
+      const tag = `${s.id}:${r.key}:${locate(part, r.row)}`
+      try {
+        const b = await readRow(s, r)
+        c.damaged.delete(tag)
+        return b
+      } catch (e) {
+        if (s.id === c.view?.active?.id) c.damaged.add(tag)
+        throw e
+      }
+    },
     readPartIndex,
     probePart,
     async open() {
       const now = Date.now()
-      if (c.view && now - c.time < 30000) return c.view
+      const status = (v: PublicView) =>
+        c.damaged.size ? { ...v, sync: { ...v.sync, degraded: true } } : v
+      if (c.view && now - c.time < 30000) return status(c.view)
       try {
         const { head: h } = await readHead()
         if (!h) {
@@ -320,6 +335,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
         }
         if (BigInt(h.generation) < c.generation) return c.view
         const p = h.pending
+        if (h.activeId !== c.view?.active?.id) c.damaged.clear()
         c.view = {
           active: h.active,
           previous: h.previous,
@@ -340,7 +356,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
         }
         c.time = now
         c.generation = BigInt(h.generation)
-        return c.view
+        return status(c.view)
       } catch (e) {
         if (!c.view || now - c.time > 300000) throw e
         return { ...c.view, sync: { ...c.view.sync, degraded: true } }
@@ -356,17 +372,17 @@ export function store(db: Backend, c = cache()): IndexableStore {
     },
     async stageRaw(id, b) {
       check((await hash(b)) === id.source)
-      await db.create('raw/' + path(id), b, id.source)
+      await db.create(`raw/${path(id)}`, b, id.source)
     },
     async readRaw(id) {
-      const b = required(await db.read('raw/' + path(id)))
+      const b = required(await db.read(`raw/${path(id)}`))
       check((await hash(b)) === id.source)
       return b
     },
     async stage({ ref, idx, body, blocks }) {
       const prefix = path(ref)
-      await db.create(prefix + '.bin', body, ref.sha, blocks)
-      await db.create(prefix + '.idx', idx, ref.index)
+      await db.create(`${prefix}.bin`, body, ref.sha, blocks)
+      await db.create(`${prefix}.idx`, idx, ref.index)
       const done = await probePart(ref)
       check(done && same(done, ref))
       return done
@@ -377,7 +393,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
       const parts = []
       for (const r of p.refs) {
         const part = await readPartIndex(r)
-        const stat = await db.stat(path(r) + '.bin')
+        const stat = await db.stat(`${path(r)}.bin`)
         check(stat && stat.size === r.size && stat.sha === r.sha)
         parts.push(part)
       }

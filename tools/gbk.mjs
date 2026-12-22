@@ -17,4 +17,4 @@ for (const [, pointer, code] of input.toString().matchAll(/^\s*(\d+)\s+0x([0-9A-
 }
 out.writeUInt16LE(128, 0x20ac * 2)
 out.writeUInt16LE(0, 0xe5e5 * 2)
-writeFileSync('packages/http/gbk-data.ts', "export default '" + out.toString('base64') + "'\n")
+writeFileSync('packages/http/gbk-data.ts', `export default '${out.toString('base64')}'\n`)

@@ -73,7 +73,7 @@ export type Row = { id: number; length: number; hitokoto: string }
 export const validKey = (s: string) => typeof s === 'string' && /^[a-z][a-z0-9_-]{0,15}$/.test(s)
 export function path(id: PartId) {
   check(validKey(id.key) && /^[a-f0-9]{64}$/.test(id.source), 'part id')
-  return 'parts/1/' + id.key + '/' + id.source
+  return `parts/1/${id.key}/${id.source}`
 }
 export async function build(id: PartId, rows: Row[]) {
   rows.sort((a, b) => a.length - b.length || a.id - b.id)

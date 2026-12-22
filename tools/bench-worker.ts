@@ -55,14 +55,14 @@ export default {
         const key = url.searchParams.get('key') ?? ''
         check(/^(version|categories|sentences\/[a-z])\.json$/.test(key))
         const b = new Uint8Array(await req.arrayBuffer())
-        await r2(env.BUCKET).create('input/' + key, b, await hash(b))
+        await r2(env.BUCKET).create(`input/${key}`, b, await hash(b))
         return Response.json(true)
       }
       if (op.startsWith('step')) {
         const result = await step(
           s,
           async (f) => {
-            const b = await r2(env.BUCKET).read('input/' + f)
+            const b = await r2(env.BUCKET).read(`input/${f}`)
             check(b)
             return b
           },

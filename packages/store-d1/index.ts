@@ -5,7 +5,7 @@ export const schema =
   'CREATE TABLE IF NOT EXISTS objects (k TEXT PRIMARY KEY, tag TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL)'
 export function d1(db: D1Database, prefix = 'v1/'): Backend {
   const q = (sql: string, ...args: unknown[]) => db.prepare(sql).bind(...args)
-  const head = prefix + 'head'
+  const head = `${prefix}head`
   async function read(key: string) {
     const b = await q('SELECT data FROM objects WHERE k=?', prefix + key).first<ArrayBuffer>('data')
     return b ? new Uint8Array(b) : null
@@ -62,17 +62,17 @@ export function d1(db: D1Database, prefix = 'v1/'): Backend {
         Array.from({ length: Math.ceil(b.length / 65536) }, (_, i) => i * 65536)
       for (const [i, offset] of offsets.entries()) {
         const chunk = b.slice(offset, offsets[i + 1])
-        await create(key + '/' + offset, chunk, await hash(chunk))
+        await create(`${key}/${offset}`, chunk, await hash(chunk))
       }
       await create(key, new TextEncoder().encode(JSON.stringify(offsets)), sha, b.length)
     },
     async read(key, range) {
-      if (range) return read(key + '/' + range.offset)
+      if (range) return read(`${key}/${range.offset}`)
       const b = await read(key)
       if (!b || (!key.endsWith('.bin') && !key.startsWith('raw/'))) return b
       const chunks = []
       for (const offset of JSON.parse(new TextDecoder().decode(b))) {
-        const chunk = await read(key + '/' + offset)
+        const chunk = await read(`${key}/${offset}`)
         check(chunk)
         chunks.push(chunk)
       }

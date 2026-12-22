@@ -15,7 +15,7 @@ export function remote(index: string, base: string): Source {
     const url = new URL(tag ? base.replace('{version}', version(tag) && tag) + file : index)
     check(url.protocol === 'https:' && !url.username && !url.password)
     const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(15000) })
-    if (!res.ok || !res.body) throw new Error('upstream ' + res.status)
+    if (!res.ok || !res.body) throw new Error(`upstream ${res.status}`)
     const limit = file.startsWith('sentences/') ? 4 * 1024 * 1024 : 65536
     const stream = res.body.getReader()
     const chunks: Bytes[] = []
@@ -75,10 +75,7 @@ export function manifest(bytes: Bytes) {
   check(Array.isArray(m.sentences) && m.sentences.length > 0 && m.sentences.length <= 32)
   const keys = new Set<string>()
   const items = m.sentences.map((r) => {
-    check(
-      validKey(r.key) && r.path === './sentences/' + r.key + '.json' && !keys.has(r.key),
-      'path',
-    )
+    check(validKey(r.key) && r.path === `./sentences/${r.key}.json` && !keys.has(r.key), 'path')
     keys.add(r.key)
     return { key: r.key, source: digest(r) }
   })
@@ -128,11 +125,15 @@ export function rows(part: PartId, bytes: Bytes) {
     }
   })
 }
+class IntegrityError extends Error {}
 async function download(src: Source, entry: FileEntry, v: string) {
-  const bytes = await src(entry.path.slice(2), v)
-  check(bytes.length === entry.size, 'size mismatch')
-  check((await hash(bytes)) === digest(entry), 'digest mismatch')
-  return bytes
+  const file = entry.path.slice(2)
+  const bytes = await src(file, v)
+  if (bytes.length === entry.size && (await hash(bytes)) === digest(entry)) return bytes
+  // A single stale CDN response must not poison a candidate.
+  const again = await src(file, v)
+  if ((await hash(again)) !== (await hash(bytes))) throw new Error('unstable source')
+  throw new IntegrityError('confirmed integrity mismatch')
 }
 export async function step(s: IndexableStore, src: Source, split = false) {
   const base = await s.readHead(),
@@ -148,6 +149,11 @@ export async function step(s: IndexableStore, src: Source, split = false) {
     await s.commit(base, { kind: 'quarantine', entry: { digest: md, reason, at: Date.now() } })
     throw new Error(reason)
   }
+  const verified = (entry: FileEntry, v: string) =>
+    download(src, entry, v).catch((err) => {
+      if (err instanceof IntegrityError) return invalid(err.message)
+      throw err
+    })
   let info: ReturnType<typeof manifest>
   try {
     info = manifest(bytes)
@@ -164,7 +170,7 @@ export async function step(s: IndexableStore, src: Source, split = false) {
       return 'idle'
     }
     check((await hash(await src('version.json', v))) === md, 'tag not ready')
-    const categories = await download(src, m.categories, v)
+    const categories = await verified(m.categories, v)
     let order: string[]
     try {
       order = parse(categories).map((item: { key: string }) => item.key)
@@ -180,7 +186,7 @@ export async function step(s: IndexableStore, src: Source, split = false) {
   const id = items[i]
   let ref = await s.probePart(id)
   if (!ref) {
-    const raw = pending.raw ? await s.readRaw(id) : await download(src, m.sentences[i], v)
+    const raw = pending.raw ? await s.readRaw(id) : await verified(m.sentences[i], v)
     if (split && !pending.raw) {
       await s.stageRaw(id, raw)
       return checkpoint({ ...pending, raw: true })
@@ -189,7 +195,7 @@ export async function step(s: IndexableStore, src: Source, split = false) {
     try {
       part = await build(id, rows(id, raw))
     } catch {
-      return invalid('invalid category ' + id.key)
+      return invalid(`invalid category ${id.key}`)
     }
     ref = await s.stage(part)
   }

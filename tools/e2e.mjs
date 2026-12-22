@@ -23,7 +23,7 @@ async function suite(runtime, base, headers = {}, prefix = '') {
     '?c=k&encode=text',
   ]) {
     const r = await get(q)
-    assert.equal(r.status, 200, runtime + ' ' + q)
+    assert.equal(r.status, 200, `${runtime} ${q}`)
     assert.equal(r.headers.get('X-Content-Type-Options'), 'nosniff')
     result.push(Buffer.from(await r.arrayBuffer()).toString('base64'))
   }
@@ -63,7 +63,7 @@ async function server(runtime) {
     ])
     const port = Number(String(chunk).trim())
     assert(port)
-    await suite(runtime, 'http://127.0.0.1:' + port + '/')
+    await suite(runtime, `http://127.0.0.1:${port}/`)
   } finally {
     if (proc.exitCode === null) {
       const exit = once(proc, 'exit')
@@ -115,16 +115,16 @@ try {
         return data
       }
       await op('init')
-      const manifest = JSON.parse(await readFile(bundle + '/version.json', 'utf8'))
+      const manifest = JSON.parse(await readFile(`${bundle}/version.json`, 'utf8'))
       for (const file of [
         'version.json',
         manifest.categories.path.slice(2),
         ...manifest.sentences.map((r) => r.path.slice(2)),
       ])
-        await op('raw?key=' + file, await readFile(bundle + '/' + file))
+        await op(`raw?key=${file}`, await readFile(`${bundle}/${file}`))
       for (let i = 0; i < 15; i++) assert.equal((await op('step')).result, 'applied')
       assert.equal((await op('info')).version, '1.0.1401')
-      await suite('workerd ' + mode, base, headers, 'cold')
+      await suite(`workerd ${mode}`, base, headers, 'cold')
     } finally {
       await mf.dispose()
     }
