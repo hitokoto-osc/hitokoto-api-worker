@@ -1,0 +1,27 @@
+{
+  "name": "hitokoto-api-worker",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.17.1",
+  "scripts": {
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "hono": "^5.0.4",
+    "@hono/node-server": "latest"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "latest",
+    "@types/node": "^26",
+    "@types/bun": "latest",
+    "@cloudflare/workers-types": "latest",
+    "esbuild": "latest",
+    "miniflare": "latest",
+    "typescript": "latest",
+    "vitest": "latest",
+    "wrangler": "latest"
+  }
+}
