@@ -9,38 +9,41 @@ importers:
   .:
     dependencies:
       '@hono/node-server':
-        specifier: latest
+        specifier: 2.1.13
         version: 2.1.13(hono@5.0.5)
       hono:
-        specifier: ^5.0.4
+        specifier: 5.0.5
         version: 5.0.5
     devDependencies:
       '@biomejs/biome':
-        specifier: latest
+        specifier: 2.6.11
         version: 2.6.11
       '@cloudflare/workers-types':
-        specifier: latest
+        specifier: 5.20261217.1
         version: 5.20261217.1
       '@types/bun':
-        specifier: latest
+        specifier: 1.5.0
         version: 1.5.0
       '@types/node':
-        specifier: ^26
+        specifier: 26.6.12
         version: 26.6.12
+      es-module-lexer:
+        specifier: 2.3.2
+        version: 2.3.2
       esbuild:
-        specifier: latest
+        specifier: 0.28.2
         version: 0.28.2
       miniflare:
-        specifier: latest
+        specifier: 5.20261217.1
         version: 5.20261217.1(@types/node@26.6.12)
       typescript:
-        specifier: latest
+        specifier: 7.1.2
         version: 7.1.2
       vitest:
-        specifier: latest
+        specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2))
       wrangler:
-        specifier: latest
+        specifier: 4.176.2
         version: 4.176.2(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)))
 
 packages:

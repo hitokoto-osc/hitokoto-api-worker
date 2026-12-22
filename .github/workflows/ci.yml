@@ -16,3 +16,9 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - run: pnpm build
+      - run: pnpm boundaries
+      - run: pnpm e2e

@@ -1,0 +1,12 @@
+Hitokoto API Worker
+
+packages/http/gbk-data.ts is the WHATWG Encoding Standard GB18030 index
+converted to a little-endian table by tools/gbk.mjs.
+Copyright WHATWG (Apple, Google, Mozilla, Microsoft and contributors).
+https://encoding.spec.whatwg.org/index-gb18030.txt
+https://github.com/whatwg/encoding/blob/main/LICENSE
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+
+Reference tests use hitokoto-osc/hitokoto-api at 9e2e005 (Apache-2.0).
+Sentence content belongs to its respective authors. No production
+sentence bundle is included in this repository.
