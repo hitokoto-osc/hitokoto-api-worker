@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
-import { dec, draw, pick, type Query } from '../core/layout.ts'
+import { check, dec, draw, pick, type Query, type RowRef, type Snapshot } from '../core/layout.ts'
+import { parseJson, sentence, validated } from '../core/schema.ts'
 import type { PublicView, SnapshotReader } from '../core/store.ts'
 import { gbk } from './gbk.ts'
 
@@ -31,7 +32,15 @@ function integer(v: string) {
   const n = BigInt(v)
   return n >= -(1n << 63n) && n < 1n << 63n
 }
-export function query(p: URLSearchParams) {
+export type HttpQuery = Query & {
+  encode: 'json' | 'text' | 'js'
+  select: string
+  cb: string
+  gbk: boolean
+  badCharset: boolean
+  badCallback: boolean
+}
+export function query(p: URLSearchParams): HttpQuery {
   const values = (k: string) => p.getAll(k)
   const single = (k: string) => {
     const a = values(k)
@@ -41,12 +50,13 @@ export function query(p: URLSearchParams) {
     max = length(p.get('max_length'))
   const select = values('select'),
     cb = single('callback'),
-    cs = single('charset')
+    cs = single('charset'),
+    encode = single('encode')
   return {
     keys: falsy.includes(single('c')) && values('c').length === 1 ? [] : values('c'),
     min,
     max: max > min && max <= 1000 ? max : 30,
-    encode: single('encode'),
+    encode: encode === 'text' || encode === 'js' ? encode : 'json',
     select:
       !select.length || ['null', 'undefined'].includes(single('select'))
         ? '.hitokoto'
@@ -72,17 +82,23 @@ const utf = (status: number, body: unknown, extra?: Record<string, string>) =>
     status,
     headers: { 'Content-Type': 'application/json; charset=utf-8', ...extra },
   })
+async function readPayload(reader: SnapshotReader, view: Snapshot, at: RowRef) {
+  const body = dec.decode(await reader.readRow(view, at))
+  const row = validated(sentence, parseJson(body))
+  check(row.type === at.key, 'category mismatch')
+  return { body, text: row.hitokoto }
+}
 async function lookup(reader: SnapshotReader, v: PublicView, q: Query, random = draw) {
   if (!v.active) throw Error('empty')
   const r = pick(v.active, q, random)
   if (!r) return null
   try {
-    return await reader.readRow(v.active, r)
+    return await readPayload(reader, v.active, r)
   } catch {
     if (v.previous) {
       const prev = await reader.resolve(v.previous)
       const alt = pick(prev, q, random)
-      if (alt) return reader.readRow(prev, alt)
+      if (alt) return readPayload(reader, prev, alt)
     }
     throw Error('unavailable')
   }
@@ -192,9 +208,8 @@ async function handle(req: Request, env: Bindings) {
     if (!v) return busy()
     const row = await lookup(env.reader, v, q, env.random)
     if (!row) return render(400, JSON.stringify(error(400, '很抱歉，没有分类有句子符合长度区间。')))
-    const body = dec.decode(row)
+    const { body, text } = row
     if (q.encode === 'text' || q.encode === 'js') {
-      const text = JSON.parse(body).hitokoto
       if (q.encode === 'text') return render(200, text, 'text/plain', false)
       return render(
         200,

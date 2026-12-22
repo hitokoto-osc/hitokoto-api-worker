@@ -5,7 +5,7 @@ import { init, parse } from 'es-module-lexer'
 
 await init
 const allowed = {
-  'packages/core': [],
+  'packages/core': ['valibot'],
   'packages/sync': ['packages/core'],
   'packages/http': ['packages/core', 'hono'],
   'packages/store-r2': ['packages/core', '@cloudflare/workers-types', 'aws4fetch'],

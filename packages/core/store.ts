@@ -22,6 +22,16 @@ import {
   slice,
   unpack,
 } from './layout.ts'
+import {
+  type Control,
+  control,
+  type Issue,
+  type Progress,
+  partMetadata,
+  snapshotMetadata,
+  validated,
+  validVersion,
+} from './schema.ts'
 
 export interface Backend {
   head(): Promise<{ bytes: Bytes; token: string } | null>
@@ -30,20 +40,8 @@ export interface Backend {
   stat(key: string): Promise<{ size: number; sha: string } | null>
   create(key: string, bytes: Bytes, sha: string, blocks?: Block[]): Promise<void>
 }
-export type Progress = Plan & { refs: Ref[]; raw?: boolean; ready?: string }
-type Issue = { version: string | null; digest: string; reason: string; at: number }
-type Control = {
-  generation: string
-  nonce: string
-  activeId: string | null
-  previous: string | null
-  floor: string | null
-  pending: Progress | null
-  paused: boolean
-  quarantined: Issue[]
-  checked: number
-  withdrawn?: string
-}
+export type { Progress }
+
 type Head = Control & { active: Snapshot | null }
 export type Base = { head: Head | null; token: string | null; encoded?: Bytes }
 type Change =
@@ -78,10 +76,7 @@ export interface IndexableStore extends SnapshotReader {
   commit(base: Base, change: Change): Promise<'applied' | 'conflict'>
 }
 export function version(v: string) {
-  check(
-    typeof v === 'string' && /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/.test(v),
-    'version',
-  )
+  check(validVersion(v), 'version')
   return v
     .split('.')
     .map((x) => x.padStart(9, '0'))
@@ -111,7 +106,7 @@ async function snapshot(id: string, b: Bytes, embedded?: { verified: Snapshot | 
   // The content address covers the complete, previously validated SNAP envelope.
   if (embedded?.verified?.id === id) return embedded.verified
   const { meta, body } = embedded ? embeddedSnapshot(b) : await unpack('SNAP', b)
-  const p: Progress = meta
+  const p = validated(snapshotMetadata, meta)
   validate(p)
   check(p.refs.length === p.items.length)
   let offset = 0,
@@ -193,12 +188,13 @@ export function store(db: Backend, c = cache()): IndexableStore {
   async function readHead() {
     const current = await db.head()
     if (!current) return { head: null, token: null }
-    const { meta, body } = await unpack('HEAD', current.bytes)
+    const { meta: raw, body } = await unpack('HEAD', current.bytes)
+    const meta = validated(control, raw)
     const active = meta.activeId
       ? await snapshot(meta.activeId, body, { verified: c.view?.active ?? null })
       : null
     check(active || !body.length)
-    return { head: { ...meta, active } as Head, token: current.token, encoded: body }
+    return { head: { ...meta, active }, token: current.token, encoded: body }
   }
   async function resolve(id: string) {
     return snapshot(id, required(await db.read(keyFor(id))))
@@ -207,7 +203,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
     const b = required(await db.read(`${path(ref)}.idx`))
     check((await hash(b)) === ref.index)
     const { meta, body } = await unpack('PART', b)
-    check(same({ ...meta, index: ref.index }, refOf(ref)))
+    check(same({ ...validated(partMetadata, meta), index: ref.index }, refOf(ref)))
     return decodeIndex(body, ref)
   }
   async function probePart(id: PartId) {
@@ -215,7 +211,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
       idx = await db.read(`${prefix}.idx`)
     if (!idx) return null
     const { meta, body } = await unpack('PART', idx)
-    const ref: Ref = { ...meta, index: await hash(idx) }
+    const ref: Ref = { ...validated(partMetadata, meta), index: await hash(idx) }
     check(path(ref) === prefix)
     decodeIndex(body, ref)
     const stat = await db.stat(`${prefix}.bin`)

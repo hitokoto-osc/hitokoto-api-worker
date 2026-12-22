@@ -16,7 +16,8 @@
   "dependencies": {
     "@hono/node-server": "2.1.13",
     "aws4fetch": "1.0.20",
-    "hono": "5.0.5"
+    "hono": "5.0.5",
+    "valibot": "1.6.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

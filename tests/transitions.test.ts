@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { expect, test, vi } from 'vitest'
 import { json, parse, pick, type Snapshot } from '../packages/core/layout.ts'
 import { memory } from '../packages/core/memory.ts'
+import { bundle, validated } from '../packages/core/schema.ts'
 import { store } from '../packages/core/store.ts'
 import { type Source, step, sync } from '../packages/sync/index.ts'
 import { fixture } from './fixtures.ts'
@@ -20,7 +21,7 @@ test('an unversioned mirror can replace an interrupted pending candidate only af
   await step(s, first)
   const before = (await s.readHead()).head?.pending
   expect(before?.refs).toHaveLength(1)
-  const same = parse(await first('version.json'))
+  const same = validated(bundle, parse(await first('version.json')))
   for (const v of ['1.0.1400', '1.0.1399']) {
     const src: Source = async () => json({ ...same, bundle_version: v, updated_at: 1 })
     await expect(step(s, src)).rejects.toThrow('drift')
@@ -129,7 +130,7 @@ test('a malformed manifest retains a usable version for later quarantine pruning
 test('an entirely empty bundle is quarantined only once without replacing active', async () => {
   const { s } = await setup()
   await sync(s, first)
-  const m = parse(await second('version.json')),
+  const m = validated(bundle, parse(await second('version.json'))),
     empty = json([])
   for (const entry of m.sentences)
     Object.assign(entry, {

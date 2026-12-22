@@ -1,6 +1,7 @@
 import type { R2Bucket } from '@cloudflare/workers-types'
 import { expect, test, vi } from 'vitest'
 import { type Bytes, hash, json, parse, pick } from '../packages/core/layout.ts'
+import { sentence, validated } from '../packages/core/schema.ts'
 import { store } from '../packages/core/store.ts'
 import { r2 } from '../packages/store-r2/index.ts'
 import { s3 } from '../packages/store-r2/s3.ts'
@@ -110,7 +111,7 @@ test('S3-published parts without native SHA metadata remain usable by Workers', 
   if (!active) throw Error()
   const r = pick(active, { keys: ['k'], min: 0, max: 30 })
   if (!r) throw Error()
-  expect(parse(await s.readRow(active, r)).id).toBe(4850)
+  expect(validated(sentence, parse(await s.readRow(active, r))).id).toBe(4850)
   expect((await s.probePart(active.items[0]))?.key).toBe('a')
 })
 test('unsigned or ambiguous targets and untrusted endpoint fragments fail closed', () => {
