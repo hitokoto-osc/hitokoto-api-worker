@@ -31,7 +31,7 @@
 
 将 [同步工作流](../.github/workflows/sync.yml) 连同本项目代码和 lockfile 一起放在自己的仓库默认分支。工作流只安装生产依赖并调用 `node apps/server/sync-cli.ts "$COMMAND" --r2`。没有第二份下载器或发布逻辑。
 
-- 在 Actions Variables 设置 R2_ACCOUNT_ID、R2_BUCKET、R2_PREFIX。将 R2_ACCESS_KEY_ID 和 R2_SECRET_ACCESS_KEY 放入 Actions Secrets。工作流不给其他步骤传递 S3 凭据。
+- 在 Actions Variables 设置 `R2_PREFIX`，将 `R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY` 放入 Actions Secrets。公开仓库建议将 `R2_ACCOUNT_ID` 和 `R2_BUCKET` 也设为 Secrets，避免在步骤日志中显示账户 ID 和桶名。工作流优先读取这两项 Secrets，缺失时分别回退到同名 Variables。工作流只向同步步骤传递 S3 凭据。
 - 在默认分支手动运行 **Sync sentences**。空前缀先选 init，完成后选 sync。若已初始化，选 status 检查后直接 sync。验证 /status 中的版本和条数。
 - 确认成功后将变量 R2_SYNC_ENABLED 设置为字符串 `true`。此时每小时第 17 分钟 UTC 触发。未开启时计划任务跳过。关闭该变量并等待正在执行的任务结束后才能更换写者。手动执行功能仍保留。
 - 默认分支和工作流修改权限等同于访问写者的能力。保护默认分支，限制 Actions 权限，定期轮换密钥。任务按同一并发组串行执行，超时 20 分钟，失败后可重跑。定时任务可能延迟。
