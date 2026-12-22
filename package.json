@@ -7,7 +7,10 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "node tools/e2e.mjs",
+    "build": "esbuild apps/worker/index.ts --bundle --format=esm --minify --outfile=dist/worker.js",
+    "bench:build": "esbuild tools/bench-worker.ts --bundle --format=esm --minify --outfile=dist/bench.js"
   },
   "dependencies": {
     "hono": "^5.0.4",

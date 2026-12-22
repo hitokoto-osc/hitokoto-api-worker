@@ -5,6 +5,8 @@
       "**/*.mjs",
       "**/*.json",
       "!!tests/fixtures",
+      "!!.data",
+      "!!renovate.json",
       "!!**/node_modules",
       "!!**/dist",
       "!!**/.wrangler",
