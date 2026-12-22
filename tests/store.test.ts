@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
-import { build, dec, hash, json, parse, path, pick, unpack } from '../packages/core/layout.ts'
+import { build, dec, hash, json, pack, parse, path, pick, unpack } from '../packages/core/layout.ts'
 import { memory } from '../packages/core/memory.ts'
+import { bundle, offsets, sentence, sentenceList, validated } from '../packages/core/schema.ts'
 import { reader, store } from '../packages/core/store.ts'
 import { createApp } from '../packages/http/index.ts'
 import { rows, step, sync } from '../packages/sync/index.ts'
@@ -12,6 +13,29 @@ async function init() {
   await s.commit(await s.readHead(), { kind: 'init' })
   return { s, objects, db }
 }
+test('a valid checksum does not make null or incomplete HEAD metadata usable', async () => {
+  for (const meta of [null, {}, { activeId: null, generation: '0' }]) {
+    const bytes = await pack('HEAD', meta, new Uint8Array())
+    const { db } = memory()
+    expect(await db.swap(null, bytes, 'bad')).toBe(true)
+    await expect(store(db).open()).rejects.toThrow('invalid JSON structure')
+  }
+})
+test('D1 offsets must be unsigned integers without coercion', () => {
+  expect(validated(offsets, parse(json([0, 65536])))).toEqual([0, 65536])
+  for (const input of [null, '0', [null], ['0'], [-1], [0.5], [2 ** 32]]) {
+    expect(() => validated(offsets, parse(json(input)))).toThrow('invalid JSON structure')
+  }
+})
+test('rejects a null manifest without activating it', async () => {
+  const { s } = await init()
+  await expect(step(s, async () => json(null))).rejects.toThrow('invalid manifest')
+  expect((await s.readHead()).head).toMatchObject({
+    active: null,
+    pending: null,
+    quarantined: [{ version: null }],
+  })
+})
 test('competing sync, immutable old reads, rollback floor and late commit', async () => {
   const { s, objects } = await init()
   const src = fixture()
@@ -35,7 +59,7 @@ test('competing sync, immutable old reads, rollback floor and late commit', asyn
   const v = (await s.open())?.active
   expect(v?.total).toBe(43)
   if (!r) throw Error()
-  expect(parse(await s.readRow(old, r)).length).toBe(38)
+  expect(validated(sentence, parse(await s.readRow(old, r))).length).toBe(38)
   const base = await s.readHead()
   expect(await s.commit(base, { kind: 'rollback', target: old.id })).toBe('applied')
   expect(await s.commit(base, { kind: 'observe' })).toBe('conflict')
@@ -49,12 +73,14 @@ test('corrupt active block falls back to previous with no false 400', async () =
   await sync(s, fixture())
   const src = fixture('v1.0.1')
   const original = await src('sentences/k.json')
-  const data = json([{ ...parse(original)[0], length: 500 }])
-  const m = parse(await src('version.json'))
-  Object.assign(
-    m.sentences.find((x: { key: string }) => x.key === 'k'),
-    { size: data.length, sha256: Buffer.from(await hash(data), 'hex').toString('base64') },
-  )
+  const data = json([{ ...validated(sentenceList, parse(original))[0], length: 500 }])
+  const m = validated(bundle, parse(await src('version.json')))
+  const entry = m.sentences.find((x) => x.key === 'k')
+  if (!entry) throw Error()
+  Object.assign(entry, {
+    size: data.length,
+    sha256: Buffer.from(await hash(data), 'hex').toString('base64'),
+  })
   await sync(s, async (f) =>
     f === 'version.json' ? json(m) : f === 'sentences/k.json' ? data : src(f),
   )

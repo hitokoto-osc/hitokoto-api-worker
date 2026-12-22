@@ -1,8 +1,11 @@
+import { type PartId, type Plan, parseJson, type Ref, validKey } from './schema.ts'
+
+export type { PartId, Plan, Ref }
 export type Bytes = Uint8Array<ArrayBuffer>
 export const enc = new TextEncoder()
 export const dec = new TextDecoder('utf-8', { fatal: true })
 export const json = (data: unknown) => enc.encode(JSON.stringify(data))
-export const parse = (b: Bytes) => JSON.parse(dec.decode(b))
+export const parse = (b: Bytes): unknown => parseJson(dec.decode(b))
 export function check(ok: unknown, reason = 'invalid data'): asserts ok {
   if (!ok) throw new Error(reason)
 }
@@ -66,21 +69,11 @@ export async function unpack(tag: string, b: Bytes) {
   check((await hash(b.subarray(0, -32))) === hex(b.subarray(-32)), 'checksum')
   return envelope(tag, b)
 }
-export type PartId = { key: string; source: string }
-export type Ref = PartId & { sha: string; size: number; count: number; index: string }
 export type Block = { first: number; offset: number; size: number; sha: string }
 export type Index = { starts: number[]; blocks: Block[] }
 export type Part = Ref & Index & { startAt?: (i: number) => number }
-export type Plan = {
-  version: string
-  digest: string
-  updated: number
-  order: string[]
-  items: PartId[]
-}
 export type Snapshot = Plan & { id: string; parts: Part[]; total: number }
 export type Row = { id: number; length: number; hitokoto: string }
-export const validKey = (s: string) => typeof s === 'string' && /^[a-z][a-z0-9_-]{0,15}$/.test(s)
 export function path(id: PartId) {
   check(validKey(id.key) && /^[a-f0-9]{64}$/.test(id.source), 'part id')
   return `parts/1/${id.key}/${id.source}`

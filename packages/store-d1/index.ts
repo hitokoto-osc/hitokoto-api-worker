@@ -1,5 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types'
-import { type Bytes, check, hash, join } from '../core/layout.ts'
+import { type Bytes, check, hash, join, json, parse } from '../core/layout.ts'
+import { offsets as offsetList, validated } from '../core/schema.ts'
 import type { Backend } from '../core/store.ts'
 export const schema =
   'CREATE TABLE IF NOT EXISTS objects (k TEXT PRIMARY KEY, tag TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL)'
@@ -66,16 +67,19 @@ export function d1(db: D1Database, prefix = 'v1/'): Backend {
         const chunk = b.slice(offset, offsets[i + 1])
         await create(`${key}/${offset}`, chunk, await hash(chunk))
       }
-      await create(key, new TextEncoder().encode(JSON.stringify(offsets)), sha, b.length)
+      await create(key, json(offsets), sha, b.length)
     },
     async read(key, range) {
       if (range) return read(`${key}/${range.offset}`)
       const b = await read(key)
       if (!b || (!key.endsWith('.bin') && !key.startsWith('raw/'))) return b
       const chunks = []
-      for (const offset of JSON.parse(new TextDecoder().decode(b))) {
+      let expected = 0
+      for (const offset of validated(offsetList, parse(b))) {
+        check(offset === expected, 'invalid chunk offset')
         const chunk = await read(`${key}/${offset}`)
-        check(chunk)
+        check(chunk && chunk.length > 0)
+        expected += chunk.length
         chunks.push(chunk)
       }
       return join(chunks)

@@ -1,13 +1,12 @@
+import { type Bytes, build, check, hash, hex, type PartId, parse } from '../core/layout.ts'
 import {
-  type Bytes,
-  build,
-  check,
-  hash,
-  hex,
-  type PartId,
-  parse,
-  validKey,
-} from '../core/layout.ts'
+  bundle,
+  categories as categoryList,
+  type FileEntry,
+  manifestVersion,
+  sentenceList,
+  validated,
+} from '../core/schema.ts'
 import { type IndexableStore, type Progress, version } from '../core/store.ts'
 export type Source = (file: string, tag?: string) => Promise<Bytes>
 export function remote(index: string, base: string): Source {
@@ -43,87 +42,28 @@ export const upstream = remote(
   'https://sentences-bundle.hitokoto.cn/version.json',
   'https://cdn.jsdelivr.net/gh/hitokoto-osc/sentences-bundle@v{version}/',
 )
-type FileEntry = { path: string; size: number; sha256: string }
-type Manifest = {
-  protocol_version: string
-  bundle_version: string
-  updated_at: number
-  categories: FileEntry
-  sentences: (FileEntry & { key: string })[]
-}
 function digest(record: FileEntry) {
-  check(
-    Number.isSafeInteger(record.size) &&
-      record.size > 0 &&
-      record.size <= 4194304 &&
-      typeof record.sha256 === 'string',
-    'size',
-  )
   const source = hex(Uint8Array.from(atob(record.sha256), (x) => x.charCodeAt(0)))
   check(source.length === 64, 'integrity')
   return source
 }
 export function manifest(bytes: Bytes) {
-  const m: Manifest = parse(bytes)
-  check(m.protocol_version === '1.0.1', 'protocol')
-  version(m.bundle_version)
-  check(
-    Number.isSafeInteger(m.updated_at) && m.categories.path === './categories.json',
-    'categories',
-  )
+  const m = validated(bundle, parse(bytes))
+  check(m.categories.path === './categories.json', 'categories')
   digest(m.categories)
-  check(Array.isArray(m.sentences) && m.sentences.length > 0 && m.sentences.length <= 32)
+  check(m.sentences.length > 0 && m.sentences.length <= 32)
   const keys = new Set<string>()
   const items = m.sentences.map((r) => {
-    check(validKey(r.key) && r.path === `./sentences/${r.key}.json` && !keys.has(r.key), 'path')
+    check(r.path === `./sentences/${r.key}.json` && !keys.has(r.key), 'path')
     keys.add(r.key)
     return { key: r.key, source: digest(r) }
   })
   return { m, items }
 }
 export function rows(part: PartId, bytes: Bytes) {
-  const list = parse(bytes)
-  check(Array.isArray(list), 'rows')
-  const uint = (n: number) => Number.isInteger(n) && n >= 0 && n <= 0xffffffff
-  return list.map((r) => {
-    check(r.type === part.key, 'category mismatch')
-    check([r.id, r.length, r.creator_uid, r.reviewer].every(uint), 'integer')
-    check(
-      [r.uuid, r.hitokoto, r.from, r.creator, r.commit_from, r.created_at].every(
-        (s) => typeof s === 'string',
-      ) &&
-        (r.from_who === null || typeof r.from_who === 'string'),
-      'field',
-    )
-    const {
-      id,
-      uuid,
-      hitokoto,
-      type,
-      from,
-      from_who,
-      creator,
-      creator_uid,
-      reviewer,
-      commit_from,
-      created_at,
-      length,
-    } = r
-    return {
-      id,
-      uuid,
-      hitokoto,
-      type,
-      from,
-      from_who,
-      creator,
-      creator_uid,
-      reviewer,
-      commit_from,
-      created_at,
-      length,
-    }
-  })
+  const list = validated(sentenceList, parse(bytes))
+  for (const row of list) check(row.type === part.key, 'category mismatch')
+  return list
 }
 class IntegrityError extends Error {}
 async function download(src: Source, entry: FileEntry, v: string) {
@@ -163,9 +103,7 @@ export async function step(s: IndexableStore, src: Source, split = false) {
   } catch {
     // A bad path or protocol may still carry a well-formed version.
     try {
-      const candidate = parse(bytes)?.bundle_version
-      version(candidate)
-      issueVersion = candidate
+      issueVersion = validated(manifestVersion, parse(bytes)).bundle_version
     } catch {
       // Unknown versions must survive automatic quarantine pruning.
     }
@@ -186,7 +124,7 @@ export async function step(s: IndexableStore, src: Source, split = false) {
     const categories = await verified(m.categories, v)
     let order: string[]
     try {
-      order = parse(categories).map((item: { key: string }) => item.key)
+      order = validated(categoryList, parse(categories)).map((item) => item.key)
       check(order.length === items.length && items.every((i) => order.includes(i.key)))
     } catch {
       return invalid('categories')

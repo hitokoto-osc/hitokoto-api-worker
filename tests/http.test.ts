@@ -1,10 +1,12 @@
-import { readFileSync } from 'node:fs'
-import { beforeAll, expect, test } from 'vitest'
+import { beforeAll, expect, expectTypeOf, test } from 'vitest'
+import { enc, json, parse } from '../packages/core/layout.ts'
 import { memory } from '../packages/core/memory.ts'
-import { reader, store } from '../packages/core/store.ts'
+import { parseJson, sentence, validated } from '../packages/core/schema.ts'
+import { reader, type SnapshotReader, store } from '../packages/core/store.ts'
 import { gbk } from '../packages/http/gbk.ts'
 import { createApp, query } from '../packages/http/index.ts'
 import { sync } from '../packages/sync/index.ts'
+import snapshots from './fixtures/responses.json' with { type: 'json' }
 import { fixture } from './fixtures.ts'
 
 const app = createApp()
@@ -15,18 +17,27 @@ beforeAll(async () => {
   await s.commit(await s.readHead(), { kind: 'init' })
   await sync(s, fixture())
 })
-const snapshots = JSON.parse(readFileSync('tests/fixtures/responses.json', 'utf8'))
-test.each(Object.keys(snapshots))('Rust snapshot %s', async (p) => {
-  const expected = snapshots[p]
+test('JSON stays unknown until the sentence schema checks it', () => {
+  const body = snapshots['/?c=k'].body
+  const raw = parseJson(body)
+  expectTypeOf(raw).toBeUnknown()
+  expectTypeOf(parse(enc.encode(body))).toBeUnknown()
+  const row = validated(sentence, raw)
+  expectTypeOf(row.hitokoto).toEqualTypeOf<string>()
+  expectTypeOf(row.from_who).toEqualTypeOf<string | null>()
+  expectTypeOf(query(new URLSearchParams()).encode).toEqualTypeOf<'json' | 'text' | 'js'>()
+})
+test.each(Object.entries(snapshots))('Rust snapshot %s', async (p, expected) => {
   const res = await request(p)
   expect(res.status).toBe(expected.status)
   expect(res.headers.get('Content-Type')).toBe(expected.type)
   expect(res.headers.get('Cross-Origin-Resource-Policy')).toBe('cross-origin')
   expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff')
   if (p === '/status') {
-    const value = await res.json()
-    expect(value.server_status.hitokoto).toMatchObject(expected.body.server_status.hitokoto)
-    expect(value.requests).toBeNull()
+    expect(await res.json()).toMatchObject({
+      server_status: { hitokoto: snapshots['/status'].body.server_status.hitokoto },
+      requests: null,
+    })
   } else if (typeof expected.body === 'string') {
     const bytes = new Uint8Array(await res.arrayBuffer())
     expect(bytes).toEqual(
@@ -37,6 +48,62 @@ test.each(Object.keys(snapshots))('Rust snapshot %s', async (p) => {
       ...expected.body,
       ...('ts' in expected.body ? { ts: 123 } : {}),
     })
+})
+test.each([
+  '',
+  '&encode=text',
+  '&encode=js',
+  '&callback=cb&charset=gbk',
+  '&encode=text&callback=cb&charset=gbk',
+])('reject malformed rows before rendering %s', async (params) => {
+  const valid = validated(sentence, parseJson(snapshots['/?c=k'].body))
+  for (const bytes of [
+    enc.encode('{'),
+    new Uint8Array([0xff]),
+    json(null),
+    json([]),
+    json(false),
+    json('text'),
+    json({}),
+    json({ ...valid, hitokoto: undefined }),
+    json({ ...valid, hitokoto: null }),
+    json({ ...valid, hitokoto: 42 }),
+    json({ ...valid, hitokoto: {} }),
+    json({ ...valid, type: 'a' }),
+    json({ ...valid, id: '4850' }),
+  ]) {
+    const data: SnapshotReader = { ...reader(s), readRow: async () => bytes }
+    const res = await app.request(`/?c=k${params}`, {}, { reader: data, clock: () => 123 })
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Content-Type')).toBe('application/json; charset=utf-8')
+    expect(res.headers.get('Retry-After')).toBe('60')
+    expect(await res.json()).toEqual({
+      status: 503,
+      message: 'Service Unavailable',
+      data: [],
+      ts: 123,
+    })
+  }
+})
+test('invalid payload retries the previous snapshot just once', async () => {
+  const db = store(memory().db)
+  await db.commit(await db.readHead(), { kind: 'init' })
+  await sync(db, fixture())
+  await sync(db, fixture('v1.0.1'))
+  for (const both of [false, true]) {
+    const seen: string[] = []
+    const data: SnapshotReader = {
+      ...reader(db),
+      async readRow(view, at) {
+        seen.push(view.version)
+        return both || view.version === '1.0.1401' ? json(null) : db.readRow(view, at)
+      },
+    }
+    const res = await app.request('/?c=k&encode=text', {}, { reader: data })
+    expect(seen).toEqual(['1.0.1401', '1.0.1400'])
+    expect(res.status).toBe(both ? 503 : 200)
+    if (!both) expect(await res.text()).toBe(snapshots['/?c=k&encode=text'].body)
+  }
 })
 test('charset, falsy keys, callback, lengths and scalar GBK', async () => {
   for (const v of ['', '0', 'null', 'undefined', 'false']) {

@@ -25,6 +25,8 @@ Open [a sample sentence](http://127.0.0.1:3000/?c=k) or [readiness](http://127.0
 
 GET and HEAD support `/`, `/ping`, `/ready` and `/status`. Repeated `c` values weight category selection. Length windows use the stored length. Text, JS, callback and GBK examples are in [the HTTP tests](tests/http.test.ts).
 
+The synchronizer and HTTP reader use the same [Valibot schema](packages/core/schema.ts) for sentences. Before rendering any format, the reader checks the decoded row and its category. If the row is malformed, the reader tries the previous snapshot once with the same filters. If that fails, it returns UTF-8 JSON with HTTP 503 and `Retry-After: 60`, even for callback or GBK requests. A valid snapshot with no matching sentence still returns HTTP 400.
+
 This version restricts callbacks to a single ASCII identifier or dotted path of at most 128 characters, allows only read methods in preflight and leaves transport compression to the host. It does not implement write requests, Rust history statistics or a public synchronization endpoint. System statistics that are unavailable are null. Health and progress responses omit object keys and source URLs.
 
 ## Cloudflare
