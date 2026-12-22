@@ -46,21 +46,31 @@ export async function pack(tag: string, meta: unknown, body: Bytes) {
   const content = join([hdr, m, body])
   return join([content, unhex(await hash(content))])
 }
-export async function unpack(tag: string, b: Bytes) {
-  check(b.length >= 48 && dec.decode(b.subarray(0, 4)) === tag && get(b, 4) === 1, 'format')
-  const n = get(b, 8),
-    m = get(b, 12)
+// An embedded SNAP is already covered by HEAD and its full snapshot ID.
+// Standalone envelopes always check their own trailer.
+function envelope(tag: string, b: Bytes) {
+  const data = view(b)
   check(
-    n + m + 48 === b.length && (await hash(b.subarray(0, -32))) === hex(b.subarray(-32)),
-    'checksum',
+    b.length >= 48 && dec.decode(b.subarray(0, 4)) === tag && data.getUint32(4, true) === 1,
+    'format',
   )
+  const n = data.getUint32(8, true),
+    m = data.getUint32(12, true)
+  check(n + m + 48 === b.length, 'size')
   return { meta: parse(b.subarray(16, 16 + n)), body: b.subarray(16 + n, -32) }
+}
+export function embeddedSnapshot(b: Bytes) {
+  return envelope('SNAP', b)
+}
+export async function unpack(tag: string, b: Bytes) {
+  check((await hash(b.subarray(0, -32))) === hex(b.subarray(-32)), 'checksum')
+  return envelope(tag, b)
 }
 export type PartId = { key: string; source: string }
 export type Ref = PartId & { sha: string; size: number; count: number; index: string }
 export type Block = { first: number; offset: number; size: number; sha: string }
 export type Index = { starts: number[]; blocks: Block[] }
-export type Part = Ref & Index
+export type Part = Ref & Index & { startAt?: (i: number) => number }
 export type Plan = {
   version: string
   digest: string
@@ -106,10 +116,21 @@ export async function build(id: PartId, rows: Row[]) {
     lines = []
     size = 8
   }
+  const scratch = new Uint8Array(65536)
+  let used = 0
   for (const row of rows) {
-    const line = json(row)
-    check(line.length <= 65524, 'oversize row')
-    if (size + 4 + line.length > 65536) await flush()
+    const text = JSON.stringify(row)
+    let result = enc.encodeInto(text, scratch.subarray(used))
+    if (result.read !== text.length || size + 4 + result.written > 65536) {
+      check(lines.length > 0, 'oversize row')
+      // flush copies the completed lines before scratch is reused.
+      await flush()
+      used = 0
+      result = enc.encodeInto(text, scratch)
+    }
+    check(result.read === text.length && result.written <= 65524, 'oversize row')
+    const line = scratch.subarray(used, used + result.written)
+    used += result.written
     lines.push(line)
     size += 4 + line.length
   }
@@ -143,6 +164,33 @@ export function encodeIndex(p: Index) {
     pos += 44
   }
   return b
+}
+// On a cold read only the window endpoints are needed to assign tickets.
+// Materialize the validated table and block descriptors for the winning class.
+export function lazyIndex(b: Bytes, ref: Ref): Part {
+  const data = view(b),
+    n = data.getUint32(0, true),
+    m = data.getUint32(4, true)
+  check(n >= 2 && n <= 1002 && b.length === 8 + 4 * n + 44 * m, 'index size')
+  let loaded: Part | undefined
+  const load = () => {
+    loaded ??= decodeIndex(b, ref)
+    return loaded
+  }
+  return {
+    ...ref,
+    startAt(i: number) {
+      const offset = data.getUint32(8 + 4 * Math.min(i, n - 1), true)
+      check(offset <= ref.count, 'invalid window')
+      return offset
+    },
+    get starts() {
+      return load().starts
+    },
+    get blocks() {
+      return load().blocks
+    },
+  }
 }
 export function decodeIndex(b: Bytes, ref: Ref): Part {
   path(ref)
@@ -223,9 +271,10 @@ export function pick(s: Snapshot, q: Query, random = draw): RowRef | null {
   for (const key of q.keys.length ? q.keys : s.parts.map((p) => p.key)) {
     const part = map.get(key)
     if (!part) continue
-    const sentinel = part.starts.at(-1) ?? 0
-    const start = part.starts[q.min] ?? sentinel,
-      end = part.starts[q.max + 1] ?? sentinel
+    const at = part.startAt ?? ((i: number) => part.starts[i] ?? part.starts.at(-1) ?? 0)
+    const start = at(q.min),
+      end = at(q.max + 1)
+    check(start <= end, 'invalid window')
     if (end > start) tickets.push({ key, start, n: end - start })
   }
   if (!tickets.length) return null

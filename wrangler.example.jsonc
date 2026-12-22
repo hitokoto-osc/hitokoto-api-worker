@@ -1,0 +1,11 @@
+{
+  "name": "hitokoto-api",
+  "main": "apps/worker/index.ts",
+  "compatibility_date": "2026-09-01",
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "replace-with-your-private-bucket" }
+  ],
+  "vars": { "PREFIX": "hitokoto/v1/", "SYNC_MODE": "external" }
+  // For native paid sync, change SYNC_MODE to "worker" and add
+  // , "triggers": { "crons": ["*/5 * * * *"] }
+}

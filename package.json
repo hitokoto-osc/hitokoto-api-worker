@@ -14,16 +14,17 @@
     "boundaries": "node tools/boundaries.mjs"
   },
   "dependencies": {
-    "hono": "5.0.5",
-    "@hono/node-server": "2.1.13"
+    "@hono/node-server": "2.1.13",
+    "aws4fetch": "1.0.20",
+    "hono": "5.0.5"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
-    "@types/node": "26.6.12",
-    "@types/bun": "1.5.0",
     "@cloudflare/workers-types": "5.20261217.1",
-    "esbuild": "0.28.2",
+    "@types/bun": "1.5.0",
+    "@types/node": "26.6.12",
     "es-module-lexer": "2.3.2",
+    "esbuild": "0.28.2",
     "miniflare": "5.20261217.1",
     "typescript": "7.1.2",
     "vitest": "5.1.2",

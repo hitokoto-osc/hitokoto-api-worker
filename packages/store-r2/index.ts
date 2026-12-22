@@ -1,5 +1,5 @@
 import type { R2Bucket } from '@cloudflare/workers-types'
-import { check, hex, unhex } from '../core/layout.ts'
+import { check, hash, hex, unhex } from '../core/layout.ts'
 import type { Backend } from '../core/store.ts'
 export function r2(bucket: R2Bucket, prefix = 'v1/'): Backend {
   const control = `${prefix}head`
@@ -23,7 +23,12 @@ export function r2(bucket: R2Bucket, prefix = 'v1/'): Backend {
       const meta = await bucket.head(prefix + key)
       if (!meta) return null
       const sha = meta.checksums.sha256
-      check(sha, 'missing server checksum')
+      if (!sha) {
+        // S3 single-part uploads may not expose a binding SHA-256.
+        const bytes = await db.read(key)
+        check(bytes && bytes.length === meta.size, 'missing object')
+        return { size: meta.size, sha: await hash(bytes) }
+      }
       return { size: meta.size, sha: hex(new Uint8Array(sha)) }
     },
     async create(key, b, sha) {
