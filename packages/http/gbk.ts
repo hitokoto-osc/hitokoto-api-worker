@@ -10,7 +10,11 @@ export function gbk(text: string) {
   for (const char of text) {
     const cp = char.codePointAt(0) ?? 0
     const value =
-      cp < 128 ? cp : table.charCodeAt(cp * 2) | (table.charCodeAt(cp * 2 + 1) << 8) || 63
+      cp < 128
+        ? cp
+        : cp > 0xffff
+          ? 63
+          : table.charCodeAt(cp * 2) | (table.charCodeAt(cp * 2 + 1) << 8) || 63
     if (value > 255) out[i++] = value >> 8
     out[i++] = value
   }

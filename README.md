@@ -25,7 +25,7 @@ Open [a sample sentence](http://127.0.0.1:3000/?c=k) or [readiness](http://127.0
 
 GET and HEAD support `/`, `/ping`, `/ready` and `/status`. Repeated `c` values weight category selection. Length windows use the stored length. Text, JS, callback and GBK examples are in [the HTTP tests](tests/http.test.ts).
 
-This version restricts callbacks to a single ASCII identifier or dotted path, allows only read methods in preflight and leaves transport compression to the host. It does not implement write requests, Rust history statistics or a public synchronization endpoint. System statistics that are unavailable are null. Health and progress responses omit object keys and source URLs.
+This version restricts callbacks to a single ASCII identifier or dotted path of at most 128 characters, allows only read methods in preflight and leaves transport compression to the host. It does not implement write requests, Rust history statistics or a public synchronization endpoint. System statistics that are unavailable are null. Health and progress responses omit object keys and source URLs.
 
 ## Cloudflare
 
@@ -40,6 +40,7 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
+pnpm boundaries
 pnpm e2e
 ```
 

@@ -149,7 +149,9 @@ export function decodeIndex(b: Bytes, ref: Ref): Part {
   const n = get(b, 0),
     m = get(b, 4)
   check(n >= 2 && n <= 1002 && b.length === 8 + 4 * n + 44 * m, 'index size')
-  const starts = Array.from({ length: n }, (_, i) => get(b, 8 + i * 4))
+  const data = view(b)
+  const starts = new Array<number>(n)
+  for (let i = 0; i < n; i++) starts[i] = data.getUint32(8 + i * 4, true)
   check(
     starts[0] === 0 && starts.every((x, i) => x <= ref.count && (!i || x >= starts[i - 1])),
     'offsets',
@@ -158,10 +160,10 @@ export function decodeIndex(b: Bytes, ref: Ref): Part {
     previous = -1
   const blocks = Array.from({ length: m }, (_, i) => {
     const pos = 8 + n * 4 + 44 * i
-    const first = get(b, pos),
-      size = get(b, pos + 8)
+    const first = data.getUint32(pos, true),
+      size = data.getUint32(pos + 8, true)
     check(
-      get(b, pos + 4) === offset &&
+      data.getUint32(pos + 4, true) === offset &&
         size > 12 &&
         size <= 65536 &&
         first > previous &&
@@ -208,13 +210,22 @@ export function draw(n: number) {
 export type Query = { keys: string[]; min: number; max: number }
 export type RowRef = { id: string; key: string; row: number }
 export function pick(s: Snapshot, q: Query, random = draw): RowRef | null {
+  if (
+    !Number.isInteger(q.min) ||
+    !Number.isInteger(q.max) ||
+    q.min < 0 ||
+    q.max > 1000 ||
+    q.min > q.max
+  )
+    return null
   const map = new Map(s.parts.map((p) => [p.key, p]))
   const tickets = []
   for (const key of q.keys.length ? q.keys : s.parts.map((p) => p.key)) {
     const part = map.get(key)
     if (!part) continue
-    const start = part.starts[q.min] ?? part.count,
-      end = part.starts[q.max + 1] ?? part.count
+    const sentinel = part.starts.at(-1) ?? 0
+    const start = part.starts[q.min] ?? sentinel,
+      end = part.starts[q.max + 1] ?? sentinel
     if (end > start) tickets.push({ key, start, n: end - start })
   }
   if (!tickets.length) return null

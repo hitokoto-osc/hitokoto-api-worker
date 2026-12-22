@@ -10,21 +10,26 @@
     "test": "vitest run",
     "e2e": "node tools/e2e.mjs",
     "build": "esbuild apps/worker/index.ts --bundle --format=esm --minify --outfile=dist/worker.js",
-    "bench:build": "esbuild tools/bench-worker.ts --bundle --format=esm --minify --outfile=dist/bench.js"
+    "bench:build": "esbuild tools/bench-worker.ts --bundle --format=esm --minify --outfile=dist/bench.js",
+    "boundaries": "node tools/boundaries.mjs"
   },
   "dependencies": {
-    "hono": "^5.0.4",
-    "@hono/node-server": "latest"
+    "hono": "5.0.5",
+    "@hono/node-server": "2.1.13"
   },
   "devDependencies": {
-    "@biomejs/biome": "latest",
-    "@types/node": "^26",
-    "@types/bun": "latest",
-    "@cloudflare/workers-types": "latest",
-    "esbuild": "latest",
-    "miniflare": "latest",
-    "typescript": "latest",
-    "vitest": "latest",
-    "wrangler": "latest"
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "26.6.12",
+    "@types/bun": "1.5.0",
+    "@cloudflare/workers-types": "5.20261217.1",
+    "esbuild": "0.28.2",
+    "es-module-lexer": "2.3.2",
+    "miniflare": "5.20261217.1",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.176.2"
+  },
+  "engines": {
+    "node": "^22.19.0 || ^24.0.0 || >=26.0.0"
   }
 }

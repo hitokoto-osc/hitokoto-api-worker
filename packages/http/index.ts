@@ -56,6 +56,7 @@ export function query(p: URLSearchParams) {
     badCharset:
       values('charset').length > 1 || (!falsy.includes(cs) && (cs === 'true' || integer(cs))),
     badCallback:
+      cb.length > 128 ||
       values('callback').length > 1 ||
       (!falsy.includes(cb) && !cb.split('.').every((x) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(x))),
   }

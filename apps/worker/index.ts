@@ -11,8 +11,9 @@ const caches = new Map<string, ReturnType<typeof cache>>()
 function services(env: Env) {
   const prefix = env.PREFIX
   if (!prefix) throw Error('unique PREFIX required')
-  if (!caches.has(prefix)) caches.set(prefix, cache())
-  return store(env.DB ? d1(env.DB, prefix) : r2(env.BUCKET, prefix), caches.get(prefix))
+  const namespace = `${env.DB ? 'd1' : 'r2'}:${prefix}`
+  if (!caches.has(namespace)) caches.set(namespace, cache())
+  return store(env.DB ? d1(env.DB, prefix) : r2(env.BUCKET, prefix), caches.get(namespace))
 }
 export default {
   fetch(req: Request, env: Env) {

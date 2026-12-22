@@ -70,7 +70,11 @@ export async function files(directory: string) {
       db.exec('COMMIT')
       return v
     } catch (e) {
-      db.exec('ROLLBACK')
+      try {
+        db.exec('ROLLBACK')
+      } catch {
+        // SQLite may already have rolled back. Preserve the first error for retry().
+      }
       throw e
     }
   }
@@ -80,7 +84,7 @@ export async function files(directory: string) {
       | undefined
   const backend: Backend = {
     async head() {
-      const h = current()
+      const h = await retry(current)
       return h ? { token: h.revision, bytes: new Uint8Array(h.body) } : null
     },
     async swap(token, b, rev) {
@@ -93,17 +97,23 @@ export async function files(directory: string) {
       )
     },
     async read(key, range) {
-      const dest = join(root, key)
-      if (!existsSync(dest)) return null
-      if (!range) return new Uint8Array(readFileSync(dest))
-      const fd = openSync(dest, 'r'),
-        data = new Uint8Array(range.size)
-      try {
-        check(readSync(fd, data, 0, data.length, range.offset) === data.length, 'short read')
-        return data
-      } finally {
-        closeSync(fd)
-      }
+      return retry(() => {
+        const dest = join(root, key)
+        try {
+          if (!range) return new Uint8Array(readFileSync(dest))
+          const fd = openSync(dest, 'r'),
+            data = new Uint8Array(range.size)
+          try {
+            check(readSync(fd, data, 0, data.length, range.offset) === data.length, 'short read')
+            return data
+          } finally {
+            closeSync(fd)
+          }
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+          throw e
+        }
+      })
     },
     async stat(key) {
       const b = await backend.read(key)

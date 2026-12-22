@@ -143,10 +143,13 @@ export async function step(s: IndexableStore, src: Source, split = false) {
   const pending = h.pending
   const bytes = await src('version.json', pending?.version)
   const md = await hash(bytes)
-  if (pending && md !== pending.digest) throw new Error('manifest drift')
+  let issueVersion: string | null = null
   if (h.quarantined.some((q) => q.digest === md)) return 'quarantined'
   async function invalid(reason: string): Promise<never> {
-    await s.commit(base, { kind: 'quarantine', entry: { digest: md, reason, at: Date.now() } })
+    await s.commit(base, {
+      kind: 'quarantine',
+      entry: { version: issueVersion, digest: md, reason, at: Date.now() },
+    })
     throw new Error(reason)
   }
   const verified = (entry: FileEntry, v: string) =>
@@ -158,12 +161,22 @@ export async function step(s: IndexableStore, src: Source, split = false) {
   try {
     info = manifest(bytes)
   } catch {
+    // A bad path or protocol may still carry a well-formed version.
+    try {
+      const candidate = parse(bytes)?.bundle_version
+      version(candidate)
+      issueVersion = candidate
+    } catch {
+      // Unknown versions must survive automatic quarantine pruning.
+    }
     return invalid('invalid manifest')
   }
   const { m, items } = info,
     v = m.bundle_version
   const checkpoint = (progress: Progress) => s.commit(base, { kind: 'checkpoint', progress })
-  if (!pending) {
+  issueVersion = v
+  if (!pending || pending.digest !== md) {
+    if (pending && version(v) <= version(pending.version)) throw new Error('manifest drift')
     if (h.floor && version(v) <= version(h.floor)) {
       if (h.active?.version === v && h.active.digest !== md) return invalid('version collision')
       if (Date.now() - h.checked >= 3600000) await s.commit(base, { kind: 'observe' })
@@ -182,7 +195,10 @@ export async function step(s: IndexableStore, src: Source, split = false) {
   }
   if (pending.ready) return s.commit(base, { kind: 'publish', target: pending.ready })
   const i = pending.refs.length
-  if (i === items.length) return checkpoint({ ...pending, ready: await s.seal(pending) })
+  if (i === items.length) {
+    if (!pending.refs.some((ref) => ref.count > 0)) return invalid('empty bundle')
+    return checkpoint({ ...pending, ready: await s.seal(pending) })
+  }
   const id = items[i]
   let ref = await s.probePart(id)
   if (!ref) {

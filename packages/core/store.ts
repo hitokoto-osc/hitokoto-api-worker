@@ -29,7 +29,7 @@ export interface Backend {
   create(key: string, bytes: Bytes, sha: string, blocks?: Block[]): Promise<void>
 }
 export type Progress = Plan & { refs: Ref[]; raw?: boolean; ready?: string }
-type Issue = { digest: string; reason: string; at: number }
+type Issue = { version: string | null; digest: string; reason: string; at: number }
 type Control = {
   generation: string
   nonce: string
@@ -104,8 +104,10 @@ function validate(p: Progress) {
     'references',
   )
 }
-async function snapshot(id: string, b: Bytes) {
+async function snapshot(id: string, b: Bytes, verified?: Snapshot | null) {
   check(b.length <= 32768 && (await hash(b)) === id, 'snapshot id')
+  // The content address covers the complete, previously validated SNAP envelope.
+  if (verified?.id === id) return verified
   const { meta, body } = await unpack('SNAP', b)
   const p: Progress = meta
   validate(p)
@@ -153,6 +155,7 @@ export function cache() {
   return {
     view: null as PublicView | null,
     time: 0,
+    refresh: false,
     generation: -1n,
     damaged: new Set<string>(),
     blocks: new Map<string, Bytes>(),
@@ -160,11 +163,36 @@ export function cache() {
   }
 }
 export function store(db: Backend, c = cache()): IndexableStore {
+  // Reads and successful writes share one generation fence. Neither a late read
+  // nor a late CAS acknowledgement may revive an older (possibly withdrawn) view.
+  function adopt(h: Head, time: number, refresh = false) {
+    const generation = BigInt(h.generation)
+    if (generation < c.generation) return false
+    const p = h.pending
+    if (h.activeId !== c.view?.active?.id) c.damaged.clear()
+    c.view = {
+      active: h.active,
+      previous: h.previous,
+      sync: {
+        state: h.paused ? 'paused' : p ? 'syncing' : h.quarantined.length ? 'quarantined' : 'idle',
+        target_version: p?.version ?? null,
+        completed: p?.refs.length ?? 0,
+        total: p?.items.length ?? 0,
+        checked_at: h.checked || null,
+        degraded: false,
+      },
+    }
+
+    c.generation = generation
+    c.time = time
+    c.refresh = refresh
+    return true
+  }
   async function readHead() {
     const current = await db.head()
     if (!current) return { head: null, token: null }
     const { meta, body } = await unpack('HEAD', current.bytes)
-    const active = meta.activeId ? await snapshot(meta.activeId, body) : null
+    const active = meta.activeId ? await snapshot(meta.activeId, body, c.view?.active) : null
     check(active || !body.length)
     return { head: { ...meta, active } as Head, token: current.token, encoded: body }
   }
@@ -213,6 +241,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
     const { active, ...h } = old ?? { ...initial(), active: null }
     const now = Date.now()
     let data: Bytes | undefined
+    let next = active
     switch (change.kind) {
       case 'init':
         break
@@ -227,8 +256,9 @@ export function store(db: Backend, c = cache()): IndexableStore {
         break
       case 'quarantine': {
         const issue = change.entry
-        if (h.quarantined.length >= 16) h.paused = true
-        else h.quarantined = [...h.quarantined.filter((q) => q.digest !== issue.digest), issue]
+        const others = h.quarantined.filter((q) => q.digest !== issue.digest)
+        if (others.length >= 16) h.paused = true
+        else h.quarantined = [...others, issue]
         if (h.pending?.digest === issue.digest) h.pending = null
         break
       }
@@ -268,8 +298,11 @@ export function store(db: Backend, c = cache()): IndexableStore {
         const s = await snapshot(change.target, data)
         check(same(plan(s), plan(p)) && same(p.refs, s.parts.map(refOf)), 'candidate mismatch')
         h.previous = h.activeId
+        next = s
         h.activeId = s.id
         h.floor = s.version
+        // Pre-upgrade entries have no known version. Never guess their floor.
+        h.quarantined = h.quarantined.filter((q) => !q.version || newer(q.version, s.version))
         h.pending = null
         h.checked = now
         break
@@ -283,6 +316,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
           check((await hash(b)) === part.sha, 'rollback target damaged')
         }
         h.withdrawn = active.digest
+        next = s
         h.activeId = s.id
         h.previous = null
         h.pending = null
@@ -299,9 +333,7 @@ export function store(db: Backend, c = cache()): IndexableStore {
     const bytes = await pack('HEAD', h, body)
     check(body.length <= 32768 && bytes.length - body.length - 48 <= 16384, 'head size')
     if (!(await db.swap(base.token, bytes, `${h.generation}:${h.nonce}`))) return 'conflict'
-    c.time = 0
-    c.view = null
-    c.generation = BigInt(h.generation)
+    adopt({ ...h, active: next }, Date.now(), true)
     return 'applied'
   }
   return {
@@ -326,39 +358,20 @@ export function store(db: Backend, c = cache()): IndexableStore {
       const now = Date.now()
       const status = (v: PublicView) =>
         c.damaged.size ? { ...v, sync: { ...v.sync, degraded: true } } : v
-      if (c.view && now - c.time < 30000) return status(c.view)
+      if (!c.refresh && c.view && now - c.time < 30000) return status(c.view)
       try {
         const { head: h } = await readHead()
         if (!h) {
           check(c.generation < 0n, 'head disappeared')
           return null
         }
-        if (BigInt(h.generation) < c.generation) return c.view
-        const p = h.pending
-        if (h.activeId !== c.view?.active?.id) c.damaged.clear()
-        c.view = {
-          active: h.active,
-          previous: h.previous,
-          sync: {
-            state: h.paused
-              ? 'paused'
-              : p
-                ? 'syncing'
-                : h.quarantined.length
-                  ? 'quarantined'
-                  : 'idle',
-            target_version: p?.version ?? null,
-            completed: p?.refs.length ?? 0,
-            total: p?.items.length ?? 0,
-            checked_at: h.checked || null,
-            degraded: false,
-          },
-        }
-        c.time = now
-        c.generation = BigInt(h.generation)
-        return status(c.view)
+        const accepted = adopt(h, Date.now())
+        const current = c.view
+        check(current, 'missing cached view')
+        if (!accepted) check(Date.now() - c.time <= 300000, 'stale head')
+        return status(current)
       } catch (e) {
-        if (!c.view || now - c.time > 300000) throw e
+        if (!c.view || Date.now() - c.time > 300000) throw e
         return { ...c.view, sync: { ...c.view.sync, degraded: true } }
       }
     },

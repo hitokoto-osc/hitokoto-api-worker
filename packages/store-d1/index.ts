@@ -7,7 +7,9 @@ export function d1(db: D1Database, prefix = 'v1/'): Backend {
   const q = (sql: string, ...args: unknown[]) => db.prepare(sql).bind(...args)
   const head = `${prefix}head`
   async function read(key: string) {
-    const b = await q('SELECT data FROM objects WHERE k=?', prefix + key).first<ArrayBuffer>('data')
+    const b = await q('SELECT data FROM objects WHERE k=?', prefix + key).first<
+      ArrayBuffer | number[]
+    >('data')
     return b ? new Uint8Array(b) : null
   }
   async function create(key: string, b: Bytes, tag: string, size = b.length) {
@@ -30,7 +32,7 @@ export function d1(db: D1Database, prefix = 'v1/'): Backend {
     async head() {
       const h = await q('SELECT tag,data FROM objects WHERE k=?', head).first<{
         tag: string
-        data: ArrayBuffer
+        data: ArrayBuffer | number[]
       }>()
       return h ? { bytes: new Uint8Array(h.data), token: h.tag } : null
     },

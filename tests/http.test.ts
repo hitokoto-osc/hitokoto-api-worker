@@ -51,6 +51,8 @@ test('charset, falsy keys, callback, lengths and scalar GBK', async () => {
   expect((await request('/ready?charset=true')).status).toBe(200)
   expect((await request('/?callback=evil()&charset=gbk')).status).toBe(400)
   expect((await request('/?callback=f&callback=f')).status).toBe(400)
+  expect((await request(`/?callback=${'a'.repeat(128)}`)).status).toBe(200)
+  expect((await request(`/?callback=${'a'.repeat(129)}`)).status).toBe(400)
   expect([...gbk('a🐱猫🐱b')]).toEqual([97, 63, 195, 168, 63, 98])
   expect(query(new URLSearchParams('select=&min_length=0x10px&max_length=1001'))).toMatchObject({
     select: '',
