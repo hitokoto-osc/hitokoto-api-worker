@@ -1,15 +1,12 @@
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { reader, store } from '../../packages/core/store.ts'
 import { createApp } from '../../packages/http/index.ts'
 import { files } from '../../packages/store-fs/index.ts'
-import { type Source, sync, upstream } from '../../packages/sync/index.ts'
 
 const [command = 'serve', directory = '.data/local', input] = process.argv.slice(2)
-const fs = await files(directory)
-const s = store(fs.backend)
 if (command === 'serve') {
+  const fs = await files(directory)
+  const s = store(fs.backend)
   const app = createApp(),
     facade = reader(s)
   let opening: ReturnType<typeof s.open> | undefined
@@ -44,24 +41,6 @@ if (command === 'serve') {
     console.log(bun.serve({ fetch: handler, port, hostname }).port)
   } else serve({ fetch: handler, port, hostname }, (info) => console.log(info.port))
 } else {
-  try {
-    const base = await s.readHead()
-    const src: Source = input
-      ? async (file) => new Uint8Array(await readFile(join(input, file)))
-      : upstream
-    async function apply(action: Parameters<typeof s.commit>[1]) {
-      if ((await s.commit(base, action)) !== 'applied') throw Error('head changed, retry command')
-    }
-    if (command === 'init') await apply({ kind: 'init' })
-    else if (command === 'sync') await sync(s, src)
-    else if (command === 'rollback' && base.head?.previous)
-      await apply({ kind: 'rollback', target: base.head.previous })
-    else if (command === 'resume') await apply({ kind: 'resume' })
-    else if (command === 'clear' && input) await apply({ kind: 'clear_quarantine', digest: input })
-    else throw Error('unknown or unavailable operation')
-    const h = (await s.readHead()).head
-    console.log({ version: h?.active?.version, total: h?.active?.total, revision: h?.generation })
-  } finally {
-    fs.close()
-  }
+  const { runSync } = await import('./sync.ts')
+  await runSync(command, directory, input)
 }

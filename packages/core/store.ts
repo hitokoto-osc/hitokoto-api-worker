@@ -4,10 +4,12 @@ import {
   type build,
   check,
   decodeIndex,
+  embeddedSnapshot,
   encodeIndex,
   get,
   hash,
   join,
+  lazyIndex,
   locate,
   type Part,
   type PartId,
@@ -104,11 +106,11 @@ function validate(p: Progress) {
     'references',
   )
 }
-async function snapshot(id: string, b: Bytes, verified?: Snapshot | null) {
+async function snapshot(id: string, b: Bytes, embedded?: { verified: Snapshot | null }) {
   check(b.length <= 32768 && (await hash(b)) === id, 'snapshot id')
   // The content address covers the complete, previously validated SNAP envelope.
-  if (verified?.id === id) return verified
-  const { meta, body } = await unpack('SNAP', b)
+  if (embedded?.verified?.id === id) return embedded.verified
+  const { meta, body } = embedded ? embeddedSnapshot(b) : await unpack('SNAP', b)
   const p: Progress = meta
   validate(p)
   check(p.refs.length === p.items.length)
@@ -116,7 +118,7 @@ async function snapshot(id: string, b: Bytes, verified?: Snapshot | null) {
     total = 0
   const parts = p.refs.map((r) => {
     const n = 8 + get(body, offset) * 4 + get(body, offset + 4) * 44
-    const result = decodeIndex(body.subarray(offset, offset + n), r)
+    const result = (embedded ? lazyIndex : decodeIndex)(body.subarray(offset, offset + n), r)
     offset += n
     total += r.count
     return result
@@ -192,7 +194,9 @@ export function store(db: Backend, c = cache()): IndexableStore {
     const current = await db.head()
     if (!current) return { head: null, token: null }
     const { meta, body } = await unpack('HEAD', current.bytes)
-    const active = meta.activeId ? await snapshot(meta.activeId, body, c.view?.active) : null
+    const active = meta.activeId
+      ? await snapshot(meta.activeId, body, { verified: c.view?.active ?? null })
+      : null
     check(active || !body.length)
     return { head: { ...meta, active } as Head, token: current.token, encoded: body }
   }

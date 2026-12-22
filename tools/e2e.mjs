@@ -73,10 +73,15 @@ async function server(runtime) {
   }
 }
 try {
-  execFileSync('node', [entry, 'init', tmp])
-  execFileSync('bun', [entry, 'sync', tmp, bundle])
+  const cli = 'apps/server/sync-cli.ts'
+  execFileSync('node', [cli, 'init', tmp])
+  execFileSync('bun', [cli, 'sync', tmp, bundle])
   await server('node')
   execFileSync('node', [entry, 'sync', tmp, bundle])
+  assert.equal(
+    JSON.parse(execFileSync('node', [cli, 'status', tmp], { encoding: 'utf8' })).total,
+    43,
+  )
   await server('bun')
   const { outputFiles } = await build({
     entryPoints: ['tools/bench-worker.ts'],

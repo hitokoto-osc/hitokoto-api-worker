@@ -8,7 +8,7 @@ const allowed = {
   'packages/core': [],
   'packages/sync': ['packages/core'],
   'packages/http': ['packages/core', 'hono'],
-  'packages/store-r2': ['packages/core', '@cloudflare/workers-types'],
+  'packages/store-r2': ['packages/core', '@cloudflare/workers-types', 'aws4fetch'],
   'packages/store-d1': ['packages/core', '@cloudflare/workers-types'],
   'packages/store-fs': [
     'packages/core',
@@ -23,6 +23,7 @@ const allowed = {
     'packages/http',
     'packages/sync',
     'packages/store-fs',
+    'packages/store-r2',
     'node:fs/promises',
     'node:path',
     '@hono/node-server',
@@ -77,5 +78,8 @@ function visit(file) {
 }
 for (const file of graph.keys()) visit(file)
 const artifact = readFileSync('dist/worker.js', 'utf8')
-assert.doesNotMatch(artifact, /\b(?:node:|bun:|Bun\b|@hono\/node-server)/)
+assert.doesNotMatch(
+  artifact,
+  /\b(?:aws4fetch|AWS4-HMAC-SHA256|node:|bun:|Bun\b|@hono\/node-server)/,
+)
 console.log(`Verified ${done.size} modules and the Worker bundle`)

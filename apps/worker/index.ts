@@ -5,7 +5,7 @@ import { d1 } from '../../packages/store-d1/index.ts'
 import { r2 } from '../../packages/store-r2/index.ts'
 import { step, upstream } from '../../packages/sync/index.ts'
 
-type Env = { BUCKET: R2Bucket; DB?: D1Database; PREFIX: string }
+type Env = { BUCKET: R2Bucket; DB?: D1Database; PREFIX: string; SYNC_MODE?: string }
 const app = createApp()
 const caches = new Map<string, ReturnType<typeof cache>>()
 function services(env: Env) {
@@ -20,6 +20,6 @@ export default {
     return app.fetch(req, { reader: reader(services(env)) })
   },
   async scheduled(_event: unknown, env: Env) {
-    await step(services(env), upstream, true)
+    if (env.SYNC_MODE === 'worker') await step(services(env), upstream, true)
   },
 }

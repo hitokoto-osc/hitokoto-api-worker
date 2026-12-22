@@ -1,5 +1,5 @@
 import type { D1Database, R2Bucket } from '@cloudflare/workers-types'
-import { check, enc, hash } from '../packages/core/layout.ts'
+import { check, enc, hash, pick } from '../packages/core/layout.ts'
 import { type Backend, cache, reader, store } from '../packages/core/store.ts'
 import { createApp } from '../packages/http/index.ts'
 import { d1, schema } from '../packages/store-d1/index.ts'
@@ -38,6 +38,33 @@ export default {
     }
     const s = store(measured, op.startsWith('warm') ? warm : cache())
     try {
+      if (op === 'check-s3') {
+        const view = await s.open()
+        check(view?.active)
+        const ref = await s.probePart(view.active.items[3])
+        check(ref)
+        return Response.json({
+          version: view.active.version,
+          total: view.active.total,
+          part: ref.count,
+        })
+      }
+      if (op.startsWith('stage-')) {
+        if (op === 'stage-ping')
+          return app.fetch(new Request(new URL('/ping', url)), { reader: reader(s) })
+        if (op === 'stage-get') {
+          const raw = await measured.head()
+          check(raw)
+          return Response.json({ size: raw.bytes.length })
+        }
+        const view = await s.open()
+        check(view?.active)
+        const row = pick(view.active, { keys: [], min: 0, max: 1000 })
+        check(row)
+        if (op === 'stage-index') return Response.json({ row: row.row })
+        const bytes = await s.readRow(view.active, row)
+        return Response.json({ size: bytes.length })
+      }
       if (op === 'init') {
         if (env.DB) await env.DB.exec(schema)
         return Response.json(await s.commit(await s.readHead(), { kind: 'init' }))
