@@ -1,7 +1,14 @@
 import { expect, test } from 'vitest'
 import { build, dec, hash, json, pack, parse, path, pick, unpack } from '../packages/core/layout.ts'
 import { memory } from '../packages/core/memory.ts'
-import { bundle, offsets, sentence, sentenceList, validated } from '../packages/core/schema.ts'
+import {
+  bundle,
+  control,
+  offsets,
+  sentence,
+  sentenceList,
+  validated,
+} from '../packages/core/schema.ts'
 import { reader, store } from '../packages/core/store.ts'
 import { createApp } from '../packages/http/index.ts'
 import { rows, step, sync } from '../packages/sync/index.ts'
@@ -13,6 +20,19 @@ async function init() {
   await s.commit(await s.readHead(), { kind: 'init' })
   return { s, objects, db }
 }
+test('quarantine without a version survives decoding and later publication', async () => {
+  const { db } = await init()
+  const h = await db.head()
+  if (!h) throw Error()
+  const { meta, body } = await unpack('HEAD', h.bytes)
+  const entry = { digest: 'a'.repeat(64), reason: 'unknown version', at: 1 }
+  const legacy = await pack('HEAD', { ...validated(control, meta), quarantined: [entry] }, body)
+  expect(await db.swap(h.token, legacy, 'legacy')).toBe(true)
+  const s = store(db)
+  expect((await s.readHead()).head?.quarantined).toEqual([{ ...entry, version: null }])
+  await sync(s, fixture())
+  expect((await store(db).readHead()).head?.quarantined).toEqual([{ ...entry, version: null }])
+})
 test('a valid checksum does not make null or incomplete HEAD metadata usable', async () => {
   for (const meta of [null, {}, { activeId: null, generation: '0' }]) {
     const bytes = await pack('HEAD', meta, new Uint8Array())

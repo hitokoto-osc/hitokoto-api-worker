@@ -64,11 +64,10 @@ export function s3(
       if (response.status !== 429 && response.status < 500) return response
       await response.body?.cancel()
       if (attempt >= 3) throw Error(`R2 retry limit: ${response.status}`)
-      const seconds = Number(response.headers.get('retry-after'))
-      await pause(
-        Math.max(1100 * 2 ** attempt, Number.isFinite(seconds) ? seconds * 1000 : 0) +
-          Math.random() * 200,
-      )
+      const retry = response.headers.get('retry-after')?.trim() ?? ''
+      const seconds = /^\d+$/.test(retry) ? Math.min(Number(retry), 60) : 0
+      const delay = Math.max(1100 * 2 ** attempt, seconds * 1000)
+      await pause(Math.min(60000, delay + Math.random() * 200))
     }
   }
   async function put(key: string, bytes: Bytes, token: string | null) {
